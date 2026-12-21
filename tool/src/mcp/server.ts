@@ -2,8 +2,10 @@ import readline from 'node:readline';
 import { TOOL_VERSION } from '../constants/defaults.js';
 import { audit } from '../core/audit.js';
 import { getTS, message } from '../core/compiler.js';
+import { formatDbCheckAgent, formatDbCheckPr, formatDbCheckText, runDbCheck } from '../core/db-check.js';
 import { auditDenoPerms, formatDenoPermsAgent, formatDenoPermsPr, formatDenoPermsText } from '../core/deno-perms.js';
 import { formatDepsAgent, formatDepsPr, formatDepsText, inspectDeps } from '../core/deps.js';
+import { formatEnvCheckAgent, formatEnvCheckPr, formatEnvCheckText, runEnvCheck } from '../core/env-check.js';
 import { gitHeadRevision } from '../core/git-scope.js';
 import { doctorText, oracleDoctor } from '../core/oracle-doctor.js';
 import { formatTraceAgent, formatTracePr, formatTraceText, traceProject } from '../core/trace.js';
@@ -139,6 +141,32 @@ const TOOLS = [
     },
   },
   {
+    name: 'ts_rails_db_check',
+    description: 'Static, offline SQL migration DDL safety and Drizzle/SQL sensitive-column or multi-tenant query scoping auditor.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Project root directory (default: ".").' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Relative files or directories to scan.' },
+        format: { type: 'string', enum: ['agent', 'text', 'pr', 'json'], description: 'Output format (default: "agent").' },
+      },
+    },
+  },
+  {
+    name: 'ts_rails_env_check',
+    description: 'Static, read-only environment drift (.env.example), unsafe secret fallback, and hardcoded secret literal auditor (never reads .env).',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Project root directory (default: ".").' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Relative files or directories to scan.' },
+        format: { type: 'string', enum: ['agent', 'text', 'pr', 'json'], description: 'Output format (default: "agent").' },
+      },
+    },
+  },
+  {
     name: 'ts_rails_doctor',
     description: 'Inspect Node, TypeScript compiler, CLI tools, project readiness, or Oracle Instant Client preflight.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
@@ -243,6 +271,32 @@ function callTool(name: string, rawArgs: unknown): { text: string; isError: bool
           : format === 'pr'
             ? formatDenoPermsPr(report)
             : formatDenoPermsAgent(report);
+      return { text, isError: false };
+    }
+    case 'ts_rails_db_check': {
+      const paths = asStringArray(args['paths']);
+      const format = asString(args['format'], 'agent');
+      const report = runDbCheck(root, getTS(root), { ...(paths?.length ? { paths } : {}) });
+      const text = format === 'json'
+        ? JSON.stringify(report, null, 2)
+        : format === 'text'
+          ? formatDbCheckText(report)
+          : format === 'pr'
+            ? formatDbCheckPr(report)
+            : formatDbCheckAgent(report);
+      return { text, isError: false };
+    }
+    case 'ts_rails_env_check': {
+      const paths = asStringArray(args['paths']);
+      const format = asString(args['format'], 'agent');
+      const report = runEnvCheck(root, getTS(root), { ...(paths?.length ? { paths } : {}) });
+      const text = format === 'json'
+        ? JSON.stringify(report, null, 2)
+        : format === 'text'
+          ? formatEnvCheckText(report)
+          : format === 'pr'
+            ? formatEnvCheckPr(report)
+            : formatEnvCheckAgent(report);
       return { text, isError: false };
     }
     case 'ts_rails_gate': {

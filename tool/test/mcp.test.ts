@@ -23,7 +23,7 @@ test('handleMcpMessage handles initialize, notifications, ping, tools/list, and 
   const tools = (list?.result as { tools: { name: string }[] }).tools;
   assert.deepEqual(
     tools.map(t => t.name).sort(),
-    ['ts_rails_audit', 'ts_rails_deno_perms', 'ts_rails_deps', 'ts_rails_doctor', 'ts_rails_explain', 'ts_rails_gate', 'ts_rails_rules', 'ts_rails_trace'],
+    ['ts_rails_audit', 'ts_rails_db_check', 'ts_rails_deno_perms', 'ts_rails_deps', 'ts_rails_doctor', 'ts_rails_env_check', 'ts_rails_explain', 'ts_rails_gate', 'ts_rails_rules', 'ts_rails_trace'],
   );
 
   const unknownMethod = handleMcpMessage({ jsonrpc: '2.0', id: 4, method: 'no/such' });
@@ -33,7 +33,7 @@ test('handleMcpMessage handles initialize, notifications, ping, tools/list, and 
   assert.equal((unknownTool?.result as { isError?: boolean }).isError, true);
 });
 
-test('handleMcpMessage executes all 7 tools cleanly', (t: TestContext) => {
+test('handleMcpMessage executes all 10 tools cleanly', (t: TestContext) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rails-mcp-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   fs.writeFileSync(path.join(tmp, 'app.ts'), 'export const x = 1;\n');
@@ -50,6 +50,8 @@ test('handleMcpMessage executes all 7 tools cleanly', (t: TestContext) => {
   assert.match(textOf('ts_rails_trace', { root: tmp }), /endpoint\(s\)/);
   assert.match(textOf('ts_rails_deps', { root: tmp }), /ts-rails-audit deps/);
   assert.match(textOf('ts_rails_deno_perms', { root: tmp }), /ts-rails-audit deno-perms/);
+  assert.match(textOf('ts_rails_db_check', { root: tmp }), /ts-rails-audit db-check/);
+  assert.match(textOf('ts_rails_env_check', { root: tmp }), /ts-rails-audit env-check/);
   assert.match(textOf('ts_rails_rules', { root: tmp, add: ['Keep it flat.'] }), /Keep it flat\./);
   assert.match(textOf('ts_rails_explain', { rule: 'PASSTHROUGH_FUNCTION' }), /PASSTHROUGH_FUNCTION/);
   assert.match(textOf('ts_rails_doctor', { root: tmp }), /ts-rails-audit doctor/);

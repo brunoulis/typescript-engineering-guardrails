@@ -13,9 +13,11 @@ import { sarif } from './reporters/sarif.js';
 import { agentReport } from './reporters/agent.js';
 import { prAuditReport } from './reporters/pr.js';
 import { guardrailsReport } from './reporters/guardrails.js';
+import { dbCheckMain } from './commands/db-check.js';
 import { denoPermsMain } from './commands/deno-perms.js';
 import { depsMain } from './commands/deps.js';
 import { generalDoctorMain } from './commands/doctor.js';
+import { envCheckMain } from './commands/env-check.js';
 import { explainMain } from './commands/explain.js';
 import { gateMain } from './commands/gate.js';
 import { initMain } from './commands/init.js';
@@ -26,7 +28,7 @@ import { startMcpServer } from './mcp/server.js';
 
 const USAGE =
   'Usage: node scripts/ts-rails-audit.cjs <command> [options]\n' +
-  'Commands: gate | trace | deps | deno-perms | rules | explain | doctor [oracle] | init | watch | mcp\n' +
+  'Commands: gate | trace | deps | deno-perms | db-check | env-check | rules | explain | doctor [oracle] | init | watch | mcp\n' +
   'Audit:    node scripts/ts-rails-audit.cjs --root DIR [--mode syntax|typed] [--project TSCONFIG] [--config JSON] ' +
   '[--path FILE_OR_DIR] [--changed] [--changed-base REF] [--exclude-tests] [--score] ' +
   '[--integration ' + INTEGRATIONS.join('|') + '] [--format text|json|sarif|agent|pr|guardrails] ' +
@@ -39,6 +41,8 @@ export function main(args: string[] = process.argv.slice(2)): number {
   if (first === 'trace') return traceMain(args.slice(1));
   if (first === 'deps') return depsMain(args.slice(1));
   if (first === 'deno-perms') return denoPermsMain(args.slice(1));
+  if (first === 'db-check') return dbCheckMain(args.slice(1));
+  if (first === 'env-check') return envCheckMain(args.slice(1));
   if (first === 'rules') return rulesMain(args.slice(1));
   if (first === 'explain') return explainMain(args.slice(1));
   if (first === 'init') return initMain(args.slice(1));

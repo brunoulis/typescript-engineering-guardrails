@@ -79,7 +79,12 @@ jobs:
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" explain SINGLE_IMPL_INTERFACE > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" trace --root examples/backend --format agent > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" deps --root examples/backend --format agent > /dev/null
-          printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | node "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs" | grep -q 'ts_rails_trace'
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" db-check --root examples/postgres-backend --format agent > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" env-check --root examples/postgres-backend --format agent > /dev/null
+          mcp_tools=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | node "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs")
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_trace'
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_db_check'
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_env_check'
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" doctor --root examples/backend > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" init --root examples/backend --dry-run > /dev/null
           ./install.sh --project "$tmp_proj" --uninstall
@@ -108,6 +113,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 trace exited $LASTEXITCODE" }
             & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" deps --root examples/backend --format agent | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 deps exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" db-check --root examples/postgres-backend --format agent | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 db-check exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" env-check --root examples/postgres-backend --format agent | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 env-check exited $LASTEXITCODE" }
             .\install.ps1 -Project $tmpProj -Uninstall
             if (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails") { throw 'Canonical dir was not removed' }
           } finally {
@@ -169,9 +178,14 @@ jobs:
           npm ci --ignore-scripts
           npm run build
           TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh deno-perms --root examples/data --format agent > /dev/null
+          TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh db-check --root examples/postgres-backend --format agent > /dev/null
+          TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh env-check --root examples/postgres-backend --format agent > /dev/null
           TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh trace --root examples/backend --format agent > /dev/null
           TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh deps --root examples/data --format agent > /dev/null
-          printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | deno run --no-prompt --allow-read --allow-env scripts/ts-rails-mcp.cjs | grep -q 'ts_rails_deno_perms'
+          mcp_tools=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | deno run --no-prompt --allow-read --allow-env scripts/ts-rails-mcp.cjs)
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_deno_perms'
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_db_check'
+          printf '%s' "$mcp_tools" | grep -q 'ts_rails_env_check'
       - name: Verify real authentication, HTTP and PostgreSQL persistence
         env:
           BACKEND_MIGRATION_DATABASE_URL: postgres://guardrails:local_guardrails_only@127.0.0.1:55432/guardrails_backend

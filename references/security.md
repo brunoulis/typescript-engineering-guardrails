@@ -6,7 +6,7 @@
 3. Validate external inputs; bound size, complexity, pagination, uploads, concurrency and costly search/report endpoints; rate limit sensitive flows.
 4. Review CSRF with cookie auth, trusted origins, redirects, CORS semantics, SSRF via user-provided URLs, injection, logging of PII/secrets and secure cookie settings.
 5. Verify webhook signatures on raw body with provider-specific spec, timestamp tolerance and replay/idempotency policy. Do not blindly assume a universal signature format.
-6. Review secrets management, lockfiles, package advisories, npm lifecycle scripts, CI permissions, container configuration and runtime capabilities.
+6. Review secrets management, lockfiles, package advisories, npm lifecycle scripts, CI permissions, container configuration and runtime capabilities. Run `scripts/run-audit.sh env-check --root . --format agent` for offline `.env.example` drift, unsafe secret fallback, and hardcoded secret literal triage (it never reads `.env`).
 7. Prove with adversarial tests: user A accesses user B's resource, cross-tenant list/query/update, admin route as normal user, modified immutable fields, expired session, replay webhook and invalid payload.
 
 Logging review includes per-event/request volume, sink/backpressure and redaction before emission; avoid leaking credentials, raw native stderr or payloads in public errors. Retain useful bounded diagnostics with a documented activation/volume policy rather than imposing a universal quota.

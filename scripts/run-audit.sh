@@ -203,7 +203,7 @@ else
 fi
 
 case "$subcmd" in
-  gate|trace|deps|deno-perms|rules|explain|doctor|init|watch|mcp) skip_mem_flags=1 ;;
+  gate|trace|deps|deno-perms|db-check|env-check|rules|explain|doctor|init|watch|mcp) skip_mem_flags=1 ;;
   *) skip_mem_flags=0 ;;
 esac
 

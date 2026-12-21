@@ -7,8 +7,8 @@
 *Rails to prevent mistakes, not rails to impose abstractions.*
 
 [![CI](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml/badge.svg)](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml)
-![Skill v2.3.0](https://img.shields.io/badge/skill-v2.3.0-3178C6?style=flat-square)
-![Auditor v2.3.0](https://img.shields.io/badge/auditor-v2.3.0-235A97?style=flat-square)
+![Skill v2.4.0](https://img.shields.io/badge/skill-v2.4.0-3178C6?style=flat-square)
+![Auditor v2.4.0](https://img.shields.io/badge/auditor-v2.4.0-235A97?style=flat-square)
 ![Node >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-339933?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
@@ -23,7 +23,7 @@ Portable AI agent skill for **implementing, auditing, and refactoring TypeScript
 - **Linear endpoints, max 1 hop** — keep request handling readable top-to-bottom (`validate → auth/tenant → direct Drizzle/SQL query → response`) in 1–2 flat files, verified automatically by `trace`. **Drizzle / SQL is already the repository** — no default `Repository` classes, `service.ts` forwarding chains, `Row → Entity → DTO` double-mappers, or 4-subfolder micro-scaffolding.
 - **Anti-over-abstraction checks** — `--score` flags forwarding wrapper classes (`DELEGATING_LAYER`), single-implementation interfaces (`SINGLE_IMPL_INTERFACE`), and exact pass-through functions (`PASSTHROUGH_FUNCTION`).
 - **First-class Deno 2.x suite** — Deno-native `gate` (`fmt`, `lint`, `check --frozen`, `test`), permission/task cross-checker (`deno-perms`), `importMap` alias resolution in `trace`, real `deno.lock` resolution in `deps`, 5 Deno AST rules (`DENO_UNPINNED_SPECIFIER`, `DENO_COMMAND_SHELL`, `DENO_SERVE_NO_ERROR_OR_SIGNAL`, `DENO_UNVALIDATED_ENV_ASSERTION`, `DENO_TEST_SANITIZER_DISABLED`), and zero-Node execution (`TS_RAILS_RUNTIME=deno`).
-- **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 8 tools directly to Claude Code, Cursor, Codex, and Antigravity (on Node or Deno) without shell wrappers, plus `deps` for instant manifest vs lockfile vs installed drift checks.
+- **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 10 tools directly to Claude Code, Cursor, Codex, and Antigravity (on Node or Deno) without shell wrappers, plus `deps` for instant manifest vs lockfile vs installed drift checks, `db-check` for offline SQL migration and Drizzle safety, and `env-check` for `.env.example` drift and secret hygiene.
 - **Evidence before opinion** — grounded in resolved dependency versions (R0a), official declarations, and real HTTP/SQL integration suites; findings distinguish `CONFIRMED` defects from P2/P3 `HEURISTIC` leads.
 - **Token-efficient routing** — [`SKILL.md`](SKILL.md) stays compact, loads only the active mode (`modes/`) and relevant references, and uses `--format agent` / `--changed` / `watch` to keep output small.
 - **Strictly non-destructive defaults** — read-only audits never edit target sources, execute target scripts, or replace compilers; `scripts/run-audit.sh` (and `.ps1`) cap Node heap memory and stay in syntax mode under tight RAM.
@@ -290,6 +290,8 @@ npm run build
 ```sh
 <skill>/scripts/run-audit.sh explain                          # list all 36 rules
 <skill>/scripts/run-audit.sh deno-perms --root . --format agent # Deno task perms vs source capabilities
+<skill>/scripts/run-audit.sh db-check --root . --format agent   # SQL migration DDL + Drizzle safety
+<skill>/scripts/run-audit.sh env-check --root . --format agent  # .env.example drift + secret hygiene
 <skill>/scripts/run-audit.sh explain PASSTHROUGH_FUNCTION     # playbook for one rule
 <skill>/scripts/run-audit.sh doctor --root .                  # Node, TS, tools, config, baseline, rules
 <skill>/scripts/run-audit.sh doctor oracle --root .           # Oracle Instant Client preflight
@@ -339,6 +341,8 @@ Zero-dependency JSON-RPC 2.0 MCP server (`scripts/ts-rails-mcp.cjs`, generated b
 | `ts_rails_trace` | yes | Endpoint route → validation → auth → hops → DB tracer (supports `deno.json` `importMap`) |
 | `ts_rails_deps` | yes | R0a manifest vs lockfile (`package-lock.json` & `deno.lock`) vs installed version & duplicate inspector |
 | `ts_rails_deno_perms` | yes | Cross-check Deno source capabilities vs `deno.json(c)` task flags + least-privilege suggestions |
+| `ts_rails_db_check` | yes | Offline SQL migration DDL safety and Drizzle/SQL sensitive-column or multi-tenant query scoping |
+| `ts_rails_env_check` | yes | Read-only `.env.example` drift, unsafe secret fallbacks, and hardcoded secret literals (never reads `.env`) |
 | `ts_rails_gate` | no | Executable done-check (`fmt`, `lint`, `typecheck`, `test`, `source`, `unfinished`, `audit`, `test-count`) |
 | `ts_rails_rules` | no | Read or append persistent rules in `ts/RULES.md` |
 | `ts_rails_explain` | yes | List all 36 rules or inspect one rule playbook |
