@@ -2,6 +2,7 @@ import readline from 'node:readline';
 import { TOOL_VERSION } from '../constants/defaults.js';
 import { audit } from '../core/audit.js';
 import { getTS, message } from '../core/compiler.js';
+import { auditDenoPerms, formatDenoPermsAgent, formatDenoPermsPr, formatDenoPermsText } from '../core/deno-perms.js';
 import { formatDepsAgent, formatDepsPr, formatDepsText, inspectDeps } from '../core/deps.js';
 import { gitHeadRevision } from '../core/git-scope.js';
 import { doctorText, oracleDoctor } from '../core/oracle-doctor.js';
@@ -91,7 +92,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         root: { type: 'string', description: 'Project root directory (default: ".").' },
-        skip: { type: 'array', items: { type: 'string', enum: ['typecheck', 'test', 'audit'] }, description: 'Checks to skip.' },
+        skip: { type: 'array', items: { type: 'string', enum: ['fmt', 'lint', 'typecheck', 'test', 'audit'] }, description: 'Checks to skip.' },
         repeat: { type: 'integer', minimum: 1, description: 'Repeat tests N times for flakiness checks (default: 1).' },
         failOn: { type: 'string', enum: ['P2', 'P3'], description: 'Audit severity threshold (default: "P2").' },
         limit: { type: 'integer', minimum: 1, description: 'Maximum detail lines per failing check (default: 5).' },
@@ -114,13 +115,26 @@ const TOOLS = [
   },
   {
     name: 'ts_rails_explain',
-    description: 'List all 31 auditor rules or inspect the full remediation playbook for one rule.',
+    description: 'List all 36 auditor rules or inspect the full remediation playbook for one rule.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
         rule: { type: 'string', description: 'Optional rule code (e.g. "PASSTHROUGH_FUNCTION").' },
         format: { type: 'string', enum: ['text', 'json'], description: 'Output format (default: "text").' },
+      },
+    },
+  },
+  {
+    name: 'ts_rails_deno_perms',
+    description: 'Cross-check Deno source capabilities (env, net, read, write, run, ffi, sys) against deno.json(c) task permission flags and suggest least-privilege flags.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Project root directory (default: ".").' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Relative files or directories to scan.' },
+        format: { type: 'string', enum: ['agent', 'text', 'pr', 'json'], description: 'Output format (default: "agent").' },
       },
     },
   },
@@ -216,6 +230,19 @@ function callTool(name: string, rawArgs: unknown): { text: string; isError: bool
           : format === 'pr'
             ? formatDepsPr(report, showAll)
             : formatDepsAgent(report, showAll);
+      return { text, isError: false };
+    }
+    case 'ts_rails_deno_perms': {
+      const paths = asStringArray(args['paths']);
+      const format = asString(args['format'], 'agent');
+      const report = auditDenoPerms(root, getTS(root), { ...(paths?.length ? { paths } : {}) });
+      const text = format === 'json'
+        ? JSON.stringify(report, null, 2)
+        : format === 'text'
+          ? formatDenoPermsText(report)
+          : format === 'pr'
+            ? formatDenoPermsPr(report)
+            : formatDenoPermsAgent(report);
       return { text, isError: false };
     }
     case 'ts_rails_gate': {

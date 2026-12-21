@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isUnpinnedDenoSpecifier } from '../rules/deno.js';
 import { inside } from './project-discovery.js';
 
-export type DepStatus = 'OK' | 'NOT_INSTALLED' | 'LOCK_DRIFT' | 'UNLOCKED';
+export type DepStatus = 'OK' | 'NOT_INSTALLED' | 'LOCK_DRIFT' | 'UNLOCKED' | 'UNPINNED';
 
 export interface DepEntry {
   name: string;
@@ -24,6 +25,7 @@ export interface DepsReport {
   root: string;
   hasPackageJson: boolean;
   hasDenoConfig: boolean;
+  denoWorkspaceMembers: string[];
   packageManager: string | null;
   engines: Record<string, string>;
   lockfiles: string[];
@@ -31,7 +33,7 @@ export interface DepsReport {
   overridesCount: number;
   entries: DepEntry[];
   duplicates: DuplicateVersion[];
-  counts: { total: number; ok: number; drift: number; missing: number; unlocked: number };
+  counts: { total: number; ok: number; drift: number; missing: number; unlocked: number; unpinned: number };
 }
 
 const STACK_PACKAGES = new Set([
@@ -155,17 +157,65 @@ export function inspectDeps(root: string): DepsReport {
     }
   }
 
+  const denoWorkspaceMembers: string[] = [];
   if (denoConfig) {
+    const ws = denoConfig['workspace'];
+    if (Array.isArray(ws)) {
+      for (const m of ws) if (typeof m === 'string') denoWorkspaceMembers.push(m);
+    } else if (ws && typeof ws === 'object' && Array.isArray((ws as Record<string, unknown>)['members'])) {
+      for (const m of (ws as Record<string, unknown>)['members'] as unknown[]) {
+        if (typeof m === 'string') denoWorkspaceMembers.push(m);
+      }
+    }
+    const denoSpecifiers = asStringMap(denoLock?.['specifiers']);
+    const denoRegistryPackages = new Map<string, Set<string>>();
+    for (const reg of ['jsr', 'npm'] as const) {
+      const table = denoLock?.[reg];
+      if (!table || typeof table !== 'object' || Array.isArray(table)) continue;
+      for (const key of Object.keys(table as Record<string, unknown>)) {
+        const afterScope = key.startsWith('@') ? key.indexOf('/') + 1 : 0;
+        const verAt = key.indexOf('@', afterScope);
+        if (verAt <= 0) continue;
+        const pkgName = `${reg}:${key.slice(0, verAt)}`;
+        const ver = key.slice(verAt + 1).split('_')[0] ?? '';
+        if (!ver) continue;
+        const set = denoRegistryPackages.get(pkgName) ?? new Set<string>();
+        set.add(ver);
+        denoRegistryPackages.set(pkgName, set);
+      }
+    }
+    for (const [pkgName, vers] of [...denoRegistryPackages.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      if (vers.size > 1) {
+        const sorted = [...vers].sort();
+        duplicates.push({ name: pkgName, topVersion: sorted[0] ?? null, nestedVersions: sorted.slice(1) });
+      }
+    }
+
     const imports = asStringMap(denoConfig['imports']);
     const hasDenoLock = denoLock !== null;
     for (const [name, declared] of Object.entries(imports)) {
+      if (declared.startsWith('./') || declared.startsWith('../')) continue;
+      const isRegistry = declared.startsWith('npm:') || declared.startsWith('jsr:');
+      const unpinned = isRegistry && isUnpinnedDenoSpecifier(declared);
+      const rawLocked = denoSpecifiers[declared];
+      const locked = rawLocked ? (rawLocked.split('_')[0] ?? rawLocked) : null;
+      let status: DepStatus;
+      if (unpinned) {
+        status = 'UNPINNED';
+      } else if (locked !== null) {
+        status = 'OK';
+      } else if (hasDenoLock && isRegistry) {
+        status = 'UNLOCKED';
+      } else {
+        status = hasDenoLock ? 'OK' : 'UNLOCKED';
+      }
       entries.push({
         name,
         section: 'deno-imports',
         declared,
-        locked: hasDenoLock ? 'deno.lock' : null,
+        locked,
         installed: null,
-        status: hasDenoLock ? 'OK' : 'UNLOCKED',
+        status,
         stackKey: STACK_PACKAGES.has(name),
       });
     }
@@ -178,6 +228,7 @@ export function inspectDeps(root: string): DepsReport {
     drift: entries.filter(e => e.status === 'LOCK_DRIFT').length,
     missing: entries.filter(e => e.status === 'NOT_INSTALLED').length,
     unlocked: entries.filter(e => e.status === 'UNLOCKED').length,
+    unpinned: entries.filter(e => e.status === 'UNPINNED').length,
   };
   const overrides = pkg?.['overrides'] && typeof pkg['overrides'] === 'object' ? Object.keys(pkg['overrides'] as Record<string, unknown>).length : 0;
 
@@ -185,6 +236,7 @@ export function inspectDeps(root: string): DepsReport {
     root: canonicalRoot,
     hasPackageJson: pkg !== null,
     hasDenoConfig: denoConfig !== null,
+    denoWorkspaceMembers,
     packageManager: typeof pkg?.['packageManager'] === 'string' ? pkg['packageManager'] : null,
     engines: asStringMap(pkg?.['engines']),
     lockfiles,
@@ -198,9 +250,10 @@ export function inspectDeps(root: string): DepsReport {
 
 export function formatDepsAgent(report: DepsReport, showAll = false): string {
   const engines = Object.entries(report.engines).map(([k, v]) => `${k}=${v}`).join(',') || 'none';
+  const wsNote = report.denoWorkspaceMembers.length ? `, workspace=[${report.denoWorkspaceMembers.join(', ')}]` : '';
   const lines = [
-    `ts-rails-audit deps ${report.root}: ${report.counts.total} dep(s) (ok=${report.counts.ok}, drift=${report.counts.drift}, missing=${report.counts.missing}, unlocked=${report.counts.unlocked}), dup=${report.duplicates.length}`,
-    `meta: engines=${engines}, lockfiles=[${report.lockfiles.join(', ') || 'none'}]${report.overridesCount ? `, overrides=${report.overridesCount}` : ''}`,
+    `ts-rails-audit deps ${report.root}: ${report.counts.total} dep(s) (ok=${report.counts.ok}, drift=${report.counts.drift}, missing=${report.counts.missing}, unlocked=${report.counts.unlocked}, unpinned=${report.counts.unpinned}), dup=${report.duplicates.length}`,
+    `meta: engines=${engines}, lockfiles=[${report.lockfiles.join(', ') || 'none'}]${report.overridesCount ? `, overrides=${report.overridesCount}` : ''}${wsNote}`,
   ];
   const shown = showAll
     ? report.entries
@@ -220,7 +273,7 @@ export function formatDepsText(report: DepsReport, showAll = false): string {
     `R0a Dependency Inventory: ${report.root}`,
     `Lockfiles: ${report.lockfiles.join(', ') || 'none'}${report.lockfileVersion !== null ? ` (v${report.lockfileVersion})` : ''}`,
     `Engines: ${Object.entries(report.engines).map(([k, v]) => `${k} ${v}`).join(', ') || 'unspecified'}`,
-    `Counts: total=${report.counts.total}, ok=${report.counts.ok}, drift=${report.counts.drift}, missing=${report.counts.missing}, unlocked=${report.counts.unlocked}, duplicates=${report.duplicates.length}`,
+    `Counts: total=${report.counts.total}, ok=${report.counts.ok}, drift=${report.counts.drift}, missing=${report.counts.missing}, unlocked=${report.counts.unlocked}, unpinned=${report.counts.unpinned}, duplicates=${report.duplicates.length}`,
   ];
   const shown = showAll ? report.entries : report.entries.filter(e => e.stackKey || e.status !== 'OK');
   if (shown.length > 0) {

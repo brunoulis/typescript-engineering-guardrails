@@ -16,7 +16,16 @@ A canonical test task can build native/FFI artifacts, create disposable database
 
 ## Native checks through the auditor
 
-`--integration deno-check|deno-lint|deno-graph|deno-audit` automates the read-only native checks described above against a data-only snapshot (see [scanner](scanner.md#deno-integrations)). Prefer them to hand-run commands for a first pass; they report `INCOMPLETE` rather than clean when Deno, the lockfile, the network or an entrypoint is missing. `deno test` is intentionally not wrapped: a suite can build native artifacts, need disposable databases or a native client (for example an Oracle client of a minimum version); run it only after reading its runner, with the narrowest permissions.
+`--integration deno-check|deno-lint|deno-graph|deno-audit` automates the read-only native checks described above against a data-only snapshot (see [scanner](scanner.md#deno-integrations)). Prefer them to hand-run commands for a first pass; they report `INCOMPLETE` rather than clean when Deno, the lockfile, the network or an entrypoint is missing. `deno test` is intentionally not wrapped by the snapshot integrations: run it via `gate` (only on trusted repos) or directly after reading its runner, with the narrowest permissions.
+
+## First-class Deno 2.x tooling (v2.3.0)
+
+- **`gate` (Deno-native):** automatically detects `deno.json(c)` projects and runs `deno fmt --check`, `deno lint`, `deno task check` (or `deno check --frozen` when `deno.lock` exists), and `deno task test` (or `deno test`, with `--repeat N` flakiness checks), plus `source`, `unfinished`, `audit`, and `test-count`. Skip individual checks with `--skip fmt,lint,typecheck,test,audit`.
+- **`deno-perms`:** cross-checks source capabilities (`env`, `net`, `read`, `write`, `run`, `ffi`, `sys`) against every Deno task's flags, reporting `ALLOW_ALL`, `OVER_BROAD`, `UNUSED_GRANT`, and `MISSING_GRANT`, plus suggested least-privilege flags.
+- **`trace` with `importMap`:** resolves `deno.json(c)` `imports` and external `importMap` aliases (e.g. `@/routes/...`) plus inline `Deno.serve((req) => ...)` handlers.
+- **`deps` with `deno.lock`:** parses Deno 2.x `deno.lock` `specifiers`, `jsr`/`npm` duplicate versions, unpinned `npm:`/`jsr:` imports (`UNPINNED`), and `deno.json(c)` `workspace` members.
+- **5 Deno AST rules:** `DENO_UNPINNED_SPECIFIER` (`P2`), `DENO_COMMAND_SHELL` (`P2`), `DENO_SERVE_NO_ERROR_OR_SIGNAL` (`P3`), `DENO_UNVALIDATED_ENV_ASSERTION` (`P2`), and `DENO_TEST_SANITIZER_DISABLED` (`P2`).
+- **Zero-Node execution:** `scripts/run-audit.sh` / `.ps1` auto-fall back to `deno` when `node` is absent (or force `TS_RAILS_RUNTIME=deno`). MCP hosts can launch `scripts/ts-rails-mcp.cjs` directly on Deno using [templates/mcp-config-deno.json](../templates/mcp-config-deno.json).
 
 ## Executed data contracts
 

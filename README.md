@@ -7,8 +7,8 @@
 *Rails to prevent mistakes, not rails to impose abstractions.*
 
 [![CI](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml/badge.svg)](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml)
-![Skill v2.2.0](https://img.shields.io/badge/skill-v2.2.0-3178C6?style=flat-square)
-![Auditor v2.2.0](https://img.shields.io/badge/auditor-v2.2.0-235A97?style=flat-square)
+![Skill v2.3.0](https://img.shields.io/badge/skill-v2.3.0-3178C6?style=flat-square)
+![Auditor v2.3.0](https://img.shields.io/badge/auditor-v2.3.0-235A97?style=flat-square)
 ![Node >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-339933?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
@@ -22,7 +22,8 @@ Portable AI agent skill for **implementing, auditing, and refactoring TypeScript
 
 - **Linear endpoints, max 1 hop** — keep request handling readable top-to-bottom (`validate → auth/tenant → direct Drizzle/SQL query → response`) in 1–2 flat files, verified automatically by `trace`. **Drizzle / SQL is already the repository** — no default `Repository` classes, `service.ts` forwarding chains, `Row → Entity → DTO` double-mappers, or 4-subfolder micro-scaffolding.
 - **Anti-over-abstraction checks** — `--score` flags forwarding wrapper classes (`DELEGATING_LAYER`), single-implementation interfaces (`SINGLE_IMPL_INTERFACE`), and exact pass-through functions (`PASSTHROUGH_FUNCTION`).
-- **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 7 tools directly to Claude Code, Cursor, Codex, and Antigravity without shell wrappers, plus `deps` for instant `package.json` vs lockfile vs `node_modules` drift checks.
+- **First-class Deno 2.x suite** — Deno-native `gate` (`fmt`, `lint`, `check --frozen`, `test`), permission/task cross-checker (`deno-perms`), `importMap` alias resolution in `trace`, real `deno.lock` resolution in `deps`, 5 Deno AST rules (`DENO_UNPINNED_SPECIFIER`, `DENO_COMMAND_SHELL`, `DENO_SERVE_NO_ERROR_OR_SIGNAL`, `DENO_UNVALIDATED_ENV_ASSERTION`, `DENO_TEST_SANITIZER_DISABLED`), and zero-Node execution (`TS_RAILS_RUNTIME=deno`).
+- **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 8 tools directly to Claude Code, Cursor, Codex, and Antigravity (on Node or Deno) without shell wrappers, plus `deps` for instant manifest vs lockfile vs installed drift checks.
 - **Evidence before opinion** — grounded in resolved dependency versions (R0a), official declarations, and real HTTP/SQL integration suites; findings distinguish `CONFIRMED` defects from P2/P3 `HEURISTIC` leads.
 - **Token-efficient routing** — [`SKILL.md`](SKILL.md) stays compact, loads only the active mode (`modes/`) and relevant references, and uses `--format agent` / `--changed` / `watch` to keep output small.
 - **Strictly non-destructive defaults** — read-only audits never edit target sources, execute target scripts, or replace compilers; `scripts/run-audit.sh` (and `.ps1`) cap Node heap memory and stay in syntax mode under tight RAM.
@@ -191,8 +192,9 @@ deno test
 
 | Check | Fails when |
 | --- | --- |
-| `typecheck` | `npm run check`, local `tsc --noEmit`, or `deno check .` fails (skipped cleanly when none exist) |
-| `test` | `npm test` or `deno test` fails; `--repeat N` flags non-deterministic runs as `failed k of N runs (intermittent)` |
+| `fmt`, `lint` (Deno) | On `deno.json(c)` projects: `deno fmt --check` or `deno lint` fails (skippable via `--skip fmt,lint`) |
+| `typecheck` | `npm run check`, local `tsc --noEmit`, `deno task check`, or `deno check --frozen` fails (skipped cleanly when none exist) |
+| `test` | `npm test`, `deno task test`, or `deno test` fails; `--repeat N` flags non-deterministic runs as `failed k of N runs (intermittent)` |
 | `source` | Any production `.ts`/`.tsx`/`.mts`/`.cts` file fails to parse |
 | `unfinished` | Production code calls `todo()`/`notImplemented()` or throws `new Error("TODO/not implemented/unimplemented...")` |
 | `audit` | Audit is `INCOMPLETE` or finds leads at `>= --fail-on` (default `P2`) |
@@ -277,6 +279,7 @@ npm run build
 | `DUPLICATE_BODY`, `HIGH_COMPLEXITY`, `DEPENDENCY_CYCLE`, `FORBIDDEN_DEPENDENCY` | P3 (`--score`) | Clones, cyclomatic complexity, runtime import cycles, configured boundaries | Type-only edges for cycles; nested functions for complexity |
 | `BETTER_AUTH_SECURITY_DISABLED`, `DRIZZLE_MUTATION_WITHOUT_WHERE`, `DRIZZLE_RAW_REQUEST_SET`, `PG_POOL_TRANSACTION` | P2 | Import-aware framework/DB leads | Unrelated shadowed names; see [framework-signals](references/framework-signals.md) |
 | `SQL_STRING_INTERPOLATION`, `SQL_DYNAMIC_IDENTIFIER` | P2 | Non-constant interpolation in SQL `query`/`execute` calls | Numbered placeholders, string/number literals, same-file `const` |
+| `DENO_UNPINNED_SPECIFIER`, `DENO_COMMAND_SHELL`, `DENO_UNVALIDATED_ENV_ASSERTION`, `DENO_TEST_SANITIZER_DISABLED`, `DENO_SERVE_NO_ERROR_OR_SIGNAL` | P2 / P3 | Unpinned `npm:`/`jsr:` imports, shell `Deno.Command` with dynamic args, unvalidated `Deno.env.get` / secret fallbacks, disabled `Deno.test` sanitizers, `Deno.serve` without `signal` | Pinned specifiers, direct binary args, checked env vars, non-secret defaults |
 | `KNIP_*`, `EXTERNAL_DEPENDENCY_CYCLE`, `DENO_*` | P2/P3 | Opt-in snapshot integration leads | Never fed into `--score`; see [scanner](references/scanner.md) |
 
 > [!NOTE]
@@ -285,7 +288,8 @@ npm run build
 ### Additional commands
 
 ```sh
-<skill>/scripts/run-audit.sh explain                          # list all 31 rules
+<skill>/scripts/run-audit.sh explain                          # list all 36 rules
+<skill>/scripts/run-audit.sh deno-perms --root . --format agent # Deno task perms vs source capabilities
 <skill>/scripts/run-audit.sh explain PASSTHROUGH_FUNCTION     # playbook for one rule
 <skill>/scripts/run-audit.sh doctor --root .                  # Node, TS, tools, config, baseline, rules
 <skill>/scripts/run-audit.sh doctor oracle --root .           # Oracle Instant Client preflight
@@ -316,7 +320,7 @@ Read-only comparison of `package.json` (`engines`, `packageManager`, `overrides`
 
 ### Native stdio MCP server (`ts-rails-mcp`)
 
-Zero-dependency JSON-RPC 2.0 MCP server (`scripts/ts-rails-mcp.cjs`, generated by `npm run build` from `tool/src/mcp-entry.cts`). Copy [templates/mcp-config.json](templates/mcp-config.json) into your MCP client config:
+Zero-dependency JSON-RPC 2.0 MCP server (`scripts/ts-rails-mcp.cjs`, generated by `npm run build` from `tool/src/mcp-entry.cts`). Runs on Node ([templates/mcp-config.json](templates/mcp-config.json)) or directly on Deno with no Node required ([templates/mcp-config-deno.json](templates/mcp-config-deno.json)):
 
 ```json
 {
@@ -332,11 +336,12 @@ Zero-dependency JSON-RPC 2.0 MCP server (`scripts/ts-rails-mcp.cjs`, generated b
 | MCP tool | Read-only | Purpose |
 | --- | --- | --- |
 | `ts_rails_audit` | yes | Static audit (`syntax` / `typed`, `--changed`, `--score`, `agent`/`text`/`pr`/`json`/`guardrails`) |
-| `ts_rails_trace` | yes | Endpoint route → validation → auth → hops → DB tracer |
-| `ts_rails_deps` | yes | R0a manifest vs lockfile vs installed version & duplicate inspector |
-| `ts_rails_gate` | no | Executable done-check (`typecheck`, `test`, `source`, `unfinished`, `audit`, `test-count`) |
+| `ts_rails_trace` | yes | Endpoint route → validation → auth → hops → DB tracer (supports `deno.json` `importMap`) |
+| `ts_rails_deps` | yes | R0a manifest vs lockfile (`package-lock.json` & `deno.lock`) vs installed version & duplicate inspector |
+| `ts_rails_deno_perms` | yes | Cross-check Deno source capabilities vs `deno.json(c)` task flags + least-privilege suggestions |
+| `ts_rails_gate` | no | Executable done-check (`fmt`, `lint`, `typecheck`, `test`, `source`, `unfinished`, `audit`, `test-count`) |
 | `ts_rails_rules` | no | Read or append persistent rules in `ts/RULES.md` |
-| `ts_rails_explain` | yes | List all 31 rules or inspect one rule playbook |
+| `ts_rails_explain` | yes | List all 36 rules or inspect one rule playbook |
 | `ts_rails_doctor` | yes | General environment/project doctor or Oracle Instant Client preflight (`oracle: true`) |
 
 ## CI, Baselines & Shared Contract

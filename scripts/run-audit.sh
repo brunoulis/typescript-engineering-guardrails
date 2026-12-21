@@ -156,13 +156,35 @@ if [ "$has_help" -eq 0 ] && [ "${TS_RAILS_FORCE_MEM:-0}" != "1" ]; then
   fi
 fi
 
-if ! command -v node >/dev/null 2>&1; then
-  printf 'Error: node executable not found on PATH (requires Node >=22.13.0 for the full toolset).\n' >&2
+runtime_pref="${TS_RAILS_RUNTIME:-auto}"
+selected_runtime=""
+case "$runtime_pref" in
+  auto)
+    if command -v node >/dev/null 2>&1; then
+      selected_runtime="node"
+    elif command -v deno >/dev/null 2>&1; then
+      selected_runtime="deno"
+    fi
+    ;;
+  node)
+    command -v node >/dev/null 2>&1 && selected_runtime="node"
+    ;;
+  deno)
+    command -v deno >/dev/null 2>&1 && selected_runtime="deno"
+    ;;
+  *)
+    printf 'Error: TS_RAILS_RUNTIME must be auto, node, or deno (got %s).\n' "$runtime_pref" >&2
+    exit 64
+    ;;
+esac
+
+if [ -z "$selected_runtime" ]; then
+  printf 'Error: neither node nor deno found for TS_RAILS_RUNTIME=%s.\n' "$runtime_pref" >&2
   exit 127
 fi
 
 if [ "$has_help" -eq 0 ] && [ ! -f "$built_cli" ]; then
-  if [ -d "$skill_dir/node_modules" ] && command -v npm >/dev/null 2>&1; then
+  if [ "$selected_runtime" = "node" ] && [ -d "$skill_dir/node_modules" ] && command -v npm >/dev/null 2>&1; then
     printf '[ts-rails] Building auditor inside %s...\n' "$skill_dir" >&2
     NODE_OPTIONS="--max-old-space-size=$heap_mb" npm --prefix "$skill_dir" run build >&2
   else
@@ -173,15 +195,15 @@ if [ "$has_help" -eq 0 ] && [ ! -f "$built_cli" ]; then
 fi
 
 if [ "$total_mb" -gt 0 ] && [ "$avail_mb" -gt 0 ]; then
-  printf '[ts-rails] RAM: %d MB free / %d MB total | profile=%s | heap=%d MB | recommended -j %d\n' \
-    "$avail_mb" "$total_mb" "$mem_profile" "$heap_mb" "$recommended_jobs" >&2
+  printf '[ts-rails] RAM: %d MB free / %d MB total | profile=%s | heap=%d MB | runtime=%s | recommended -j %d\n' \
+    "$avail_mb" "$total_mb" "$mem_profile" "$heap_mb" "$selected_runtime" "$recommended_jobs" >&2
 else
-  printf '[ts-rails] RAM: unknown | profile=%s | heap=%d MB | recommended -j %d\n' \
-    "$mem_profile" "$heap_mb" "$recommended_jobs" >&2
+  printf '[ts-rails] RAM: unknown | profile=%s | heap=%d MB | runtime=%s | recommended -j %d\n' \
+    "$mem_profile" "$heap_mb" "$selected_runtime" "$recommended_jobs" >&2
 fi
 
 case "$subcmd" in
-  gate|trace|deps|rules|explain|doctor|init|watch|mcp) skip_mem_flags=1 ;;
+  gate|trace|deps|deno-perms|rules|explain|doctor|init|watch|mcp) skip_mem_flags=1 ;;
   *) skip_mem_flags=0 ;;
 esac
 
@@ -193,6 +215,13 @@ if [ "$has_help" -eq 0 ] && [ "$skip_mem_flags" -eq 0 ]; then
     printf '[ts-rails] Low-memory profile: adding --low-memory to stay in syntax mode.\n' >&2
     set -- "$@" --low-memory
   fi
+fi
+
+if [ "$selected_runtime" = "deno" ]; then
+  if command -v nice >/dev/null 2>&1; then
+    exec nice -n 10 deno run --no-prompt --allow-read --allow-env --allow-write --allow-run --v8-flags="--max-old-space-size=$heap_mb" "$cli_entry" "$@"
+  fi
+  exec deno run --no-prompt --allow-read --allow-env --allow-write --allow-run --v8-flags="--max-old-space-size=$heap_mb" "$cli_entry" "$@"
 fi
 
 if [ -n "${NODE_OPTIONS:-}" ]; then

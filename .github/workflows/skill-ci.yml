@@ -163,6 +163,15 @@ jobs:
           deno task check
           deno task test
           node src/verify-deno-permissions.ts
+      - name: Smoke test native Deno 2.x auditor and MCP execution
+        shell: bash
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh deno-perms --root examples/data --format agent > /dev/null
+          TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh trace --root examples/backend --format agent > /dev/null
+          TS_RAILS_RUNTIME=deno ./scripts/run-audit.sh deps --root examples/data --format agent > /dev/null
+          printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | deno run --no-prompt --allow-read --allow-env scripts/ts-rails-mcp.cjs | grep -q 'ts_rails_deno_perms'
       - name: Verify real authentication, HTTP and PostgreSQL persistence
         env:
           BACKEND_MIGRATION_DATABASE_URL: postgres://guardrails:local_guardrails_only@127.0.0.1:55432/guardrails_backend

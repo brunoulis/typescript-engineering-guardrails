@@ -12,10 +12,10 @@ import { prGateReport, type GateCheckSummary, type GateSummary } from '../report
 import { projectRulesReminder } from './rules.js';
 
 const USAGE =
-  'Usage: node scripts/ts-rails-audit.cjs gate [--root DIR] [--skip typecheck,test,audit] ' +
+  'Usage: node scripts/ts-rails-audit.cjs gate [--root DIR] [--skip fmt,lint,typecheck,test,audit] ' +
   '[--repeat N] [--fail-on P2|P3] [--format text|json|pr] [--output FILE] [--limit N] [--gate-baseline FILE]';
 
-const SKIPPABLE = new Set(['typecheck', 'test', 'audit']);
+const SKIPPABLE = new Set(['fmt', 'lint', 'typecheck', 'test', 'audit']);
 const DEFAULT_BASELINE_REL = '.ts-guardrails/gate-baseline.json';
 const HISTORY_REL = '.ts-guardrails/gate-history.jsonl';
 const HISTORY_GITIGNORE_REL = '.ts-guardrails/.gitignore';
@@ -43,6 +43,36 @@ function readJsonFile(file: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function readDenoConfig(root: string): Record<string, unknown> | null {
+  for (const name of ['deno.json', 'deno.jsonc']) {
+    const file = path.join(root, name);
+    if (!fs.existsSync(file)) continue;
+    try {
+      const stripped = fs.readFileSync(file, 'utf8').replace(
+        /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+        match => (match.startsWith('"') ? match : ''),
+      );
+      const raw: unknown = JSON.parse(stripped);
+      return raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? raw as Record<string, unknown>
+        : null;
+    } catch {
+      return {};
+    }
+  }
+  return null;
+}
+
+function isDenoProject(root: string): boolean {
+  const hasDeno = fs.existsSync(path.join(root, 'deno.json')) || fs.existsSync(path.join(root, 'deno.jsonc'));
+  if (!hasDeno) return false;
+  const pkg = readJsonFile(path.join(root, 'package.json'));
+  const scripts = pkg?.['scripts'] && typeof pkg['scripts'] === 'object' ? pkg['scripts'] as Record<string, unknown> : null;
+  const hasNodeCheck = typeof scripts?.['check'] === 'string';
+  const hasNodeTest = typeof scripts?.['test'] === 'string' && !scripts['test'].includes('no test specified');
+  return !hasNodeCheck && !hasNodeTest;
 }
 
 function parseBaseline(text: string): GateBaseline | null {
@@ -202,46 +232,58 @@ function runCommand(cmd: string, args: string[], cwd: string): { status: number 
   return { status: result.status, output: ((result.stdout ?? '') + (result.stderr ?? '')).trim() };
 }
 
-function runTypecheck(root: string): GateCheckSummary {
+function runDenoSimple(name: 'fmt' | 'lint', args: string[], root: string, fix: string): GateCheckSummary {
+  const res = runCommand('deno', args, root);
+  return res.status === 0
+    ? { name, status: 'pass', detail: `deno ${args.join(' ')} passed` }
+    : { name, status: 'fail', detail: `deno ${args.join(' ')} failed`, locations: [res.output.split(/\r?\n/).find(l => l.trim().length > 0) ?? `${name} failed`], fix };
+}
+
+function runTypecheck(root: string, denoMode: boolean): GateCheckSummary {
   const pkg = readJsonFile(path.join(root, 'package.json'));
   const scripts = pkg?.['scripts'] && typeof pkg['scripts'] === 'object' ? pkg['scripts'] as Record<string, unknown> : null;
   const hasTsconfig = fs.existsSync(path.join(root, 'tsconfig.json'));
-  const hasDeno = fs.existsSync(path.join(root, 'deno.json')) || fs.existsSync(path.join(root, 'deno.jsonc'));
+  const denoConfig = readDenoConfig(root);
+  const denoTasks = denoConfig?.['tasks'] && typeof denoConfig['tasks'] === 'object' ? denoConfig['tasks'] as Record<string, unknown> : null;
   const localTsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 
-  if (typeof scripts?.['check'] === 'string') {
+  if (!denoMode && typeof scripts?.['check'] === 'string') {
     const res = runCommand('npm', ['run', 'check'], root);
     return res.status === 0
       ? { name: 'typecheck', status: 'pass', detail: 'npm run check passed' }
       : { name: 'typecheck', status: 'fail', detail: 'npm run check failed', locations: [res.output.split(/\r?\n/)[0] ?? 'check failed'], fix: 'npm run check' };
   }
-  if (hasTsconfig && fs.existsSync(localTsc)) {
+  if (!denoMode && hasTsconfig && fs.existsSync(localTsc)) {
     const res = runCommand(process.execPath, [localTsc, '--noEmit'], root);
     return res.status === 0
       ? { name: 'typecheck', status: 'pass', detail: 'tsc --noEmit passed' }
       : { name: 'typecheck', status: 'fail', detail: 'tsc --noEmit failed', locations: [res.output.split(/\r?\n/)[0] ?? 'tsc failed'], fix: 'npx tsc --noEmit' };
   }
-  if (hasDeno) {
-    const res = runCommand('deno', ['check', '.'], root);
+  if (denoConfig !== null) {
+    const hasCheckTask = denoTasks?.['check'] !== undefined;
+    const hasLock = fs.existsSync(path.join(root, 'deno.lock'));
+    const args = hasCheckTask ? ['task', 'check'] : ['check', ...(hasLock ? ['--frozen'] : [])];
+    const res = runCommand('deno', args, root);
     return res.status === 0
-      ? { name: 'typecheck', status: 'pass', detail: 'deno check passed' }
-      : { name: 'typecheck', status: 'fail', detail: 'deno check failed', locations: [res.output.split(/\r?\n/)[0] ?? 'deno check failed'], fix: 'deno check .' };
+      ? { name: 'typecheck', status: 'pass', detail: `deno ${args.join(' ')} passed` }
+      : { name: 'typecheck', status: 'fail', detail: `deno ${args.join(' ')} failed`, locations: [res.output.split(/\r?\n/).find(l => l.trim().length > 0) ?? 'deno check failed'], fix: `deno ${args.join(' ')}` };
   }
   return { name: 'typecheck', status: 'skip', detail: 'no check script, local tsc, or deno.json found' };
 }
 
-function runTests(root: string, repeat: number): GateCheckSummary {
+function runTests(root: string, repeat: number, denoMode: boolean): GateCheckSummary {
   const pkg = readJsonFile(path.join(root, 'package.json'));
   const scripts = pkg?.['scripts'] && typeof pkg['scripts'] === 'object' ? pkg['scripts'] as Record<string, unknown> : null;
-  const hasDeno = fs.existsSync(path.join(root, 'deno.json')) || fs.existsSync(path.join(root, 'deno.jsonc'));
+  const denoConfig = readDenoConfig(root);
+  const denoTasks = denoConfig?.['tasks'] && typeof denoConfig['tasks'] === 'object' ? denoConfig['tasks'] as Record<string, unknown> : null;
   let cmd: string | null = null;
   let args: string[] = [];
-  if (typeof scripts?.['test'] === 'string' && !scripts['test'].includes('no test specified')) {
+  if (!denoMode && typeof scripts?.['test'] === 'string' && !scripts['test'].includes('no test specified')) {
     cmd = 'npm';
     args = ['test'];
-  } else if (hasDeno) {
+  } else if (denoConfig !== null) {
     cmd = 'deno';
-    args = ['test'];
+    args = denoTasks?.['test'] !== undefined ? ['task', 'test'] : ['test'];
   }
   if (!cmd) return { name: 'test', status: 'skip', detail: 'no test script configured' };
 
@@ -284,15 +326,28 @@ export function runGate(options: {
 
   const checks: GateCheckSummary[] = [];
   let failingItems = 0;
+  const denoMode = isDenoProject(canonicalRoot);
+
+  if (denoMode) {
+    checks.push(skip.has('fmt')
+      ? { name: 'fmt', status: 'skip', detail: 'skipped via --skip' }
+      : runDenoSimple('fmt', ['fmt', '--check'], canonicalRoot, 'deno fmt'));
+    if (checks[checks.length - 1]?.status === 'fail') failingItems++;
+
+    checks.push(skip.has('lint')
+      ? { name: 'lint', status: 'skip', detail: 'skipped via --skip' }
+      : runDenoSimple('lint', ['lint'], canonicalRoot, 'deno lint'));
+    if (checks[checks.length - 1]?.status === 'fail') failingItems++;
+  }
 
   checks.push(skip.has('typecheck')
     ? { name: 'typecheck', status: 'skip', detail: 'skipped via --skip' }
-    : runTypecheck(canonicalRoot));
+    : runTypecheck(canonicalRoot, denoMode));
   if (checks[checks.length - 1]?.status === 'fail') failingItems++;
 
   checks.push(skip.has('test')
     ? { name: 'test', status: 'skip', detail: 'skipped via --skip' }
-    : runTests(canonicalRoot, repeat));
+    : runTests(canonicalRoot, repeat, denoMode));
   if (checks[checks.length - 1]?.status === 'fail') failingItems++;
 
   const compiler = getTS(canonicalRoot);

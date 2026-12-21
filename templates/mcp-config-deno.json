@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "typescript-engineering-guardrails": {
+      "command": "deno",
+      "args": [
+        "run",
+        "--no-prompt",
+        "--allow-read",
+        "--allow-env",
+        "--allow-write",
+        "--allow-run",
+        "/ABS/PATH/TO/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs"
+      ]
+    }
+  }
+}

@@ -6,7 +6,7 @@ description: >-
   backends on Node.js, Bun or Deno, including Hono, Better Auth, Drizzle,
   PostgreSQL and identified TimescaleDB usage.
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   family: "engineering-guardrails"
   tags:
     - typescript
@@ -28,7 +28,7 @@ metadata:
 
 Patch source and focused tests together. Validate untrusted input at boundaries, enforce actor/tenant authorization, and bound async work. If failure may drain in-flight work, attach the rejection assertion before triggering failure. Settle all controlled peers independently of the aggregate, even for late rejections; await the assertion after settling peers and check the original reason (including falsy values). For iterator cleanup, fail a read and assert which acquired iterators close, in order, including the one that failed.
 
-Verify in one pass using the project runner or bundled auditor via `scripts/run-audit.sh` (or `scripts/run-audit.ps1`). For fast iteration use `--format agent` with `--changed` (or `--changed-base REF`), `--format pr` for compact GitHub PR comments, `trace --root .` to map endpoints/hops/validation/auth/DB, `deps --root .` for R0a lockfile/installed drift checks, or `watch --root .` for delta polling. Done means `gate --root .` (or project typecheck + tests) passes; never delete `.ts-guardrails/gate-baseline.json`, drop asserts, or weaken tests to pass. Read and record project rules via `rules --root .` (`ts/RULES.md`). Use `explain [RULE]`, `doctor --root .` (`doctor oracle` for Oracle preflight), and `init --root .` for playbooks, environment checks, and `.ts-rails.json` setup. MCP hosts can run the zero-dep native server `scripts/ts-rails-mcp.cjs` (template: [templates/mcp-config.json](templates/mcp-config.json)).
+Verify in one pass using the project runner or bundled auditor via `scripts/run-audit.sh` (or `scripts/run-audit.ps1`; auto-falls back to `deno` or force `TS_RAILS_RUNTIME=deno`). For fast iteration use `--format agent` with `--changed` (or `--changed-base REF`), `--format pr` for compact GitHub PR comments, `trace --root .` to map endpoints/hops/validation/auth/DB (with `deno.json` `importMap`), `deps --root .` for R0a lockfile/installed drift checks (including `deno.lock`), `deno-perms --root .` to cross-check Deno task permissions vs source capabilities, or `watch --root .` for delta polling. Done means `gate --root .` (runs `deno fmt --check`, `deno lint`, `deno check`, `deno test` on Deno repos) passes; never delete `.ts-guardrails/gate-baseline.json`, drop asserts, or weaken tests to pass. Read and record project rules via `rules --root .` (`ts/RULES.md`). Use `explain [RULE]`, `doctor --root .` (`doctor oracle` for Oracle preflight), and `init --root .` for playbooks, environment checks, and `.ts-rails.json` setup. MCP hosts can run the zero-dep native server `scripts/ts-rails-mcp.cjs` on Node ([templates/mcp-config.json](templates/mcp-config.json)) or directly on Deno ([templates/mcp-config-deno.json](templates/mcp-config-deno.json)).
 
 **Token budget:** never print `--format json`, `sarif`, or `guardrails` to stdout to read them yourself—use `--format agent` (with `--changed` / `--changed-base REF`), `watch`, or `gate`, and pass `--output FILE` for CI artifacts (`--format pr` for PR comments).
 

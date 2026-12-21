@@ -96,13 +96,27 @@ if (-not $hasHelp -and $env:TS_RAILS_FORCE_MEM -ne '1' -and $mem.AvailMb -gt 0 -
   exit 75
 }
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Notice 'Error: node executable not found on PATH (requires Node >=22.13.0 for the full toolset).'
+$runtimePref = if ($env:TS_RAILS_RUNTIME) { $env:TS_RAILS_RUNTIME.ToLowerInvariant() } else { 'auto' }
+$selectedRuntime = ''
+switch ($runtimePref) {
+  'auto' {
+    if (Get-Command node -ErrorAction SilentlyContinue) { $selectedRuntime = 'node' }
+    elseif (Get-Command deno -ErrorAction SilentlyContinue) { $selectedRuntime = 'deno' }
+  }
+  'node' { if (Get-Command node -ErrorAction SilentlyContinue) { $selectedRuntime = 'node' } }
+  'deno' { if (Get-Command deno -ErrorAction SilentlyContinue) { $selectedRuntime = 'deno' } }
+  default {
+    Write-Notice "Error: TS_RAILS_RUNTIME must be auto, node, or deno (got $runtimePref)."
+    exit 64
+  }
+}
+if (-not $selectedRuntime) {
+  Write-Notice "Error: neither node nor deno found for TS_RAILS_RUNTIME=$runtimePref."
   exit 127
 }
 
 if (-not $hasHelp -and -not (Test-Path -LiteralPath $BuiltCli)) {
-  if ((Test-Path -LiteralPath (Join-Path $SkillDir 'node_modules')) -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+  if ($selectedRuntime -eq 'node' -and (Test-Path -LiteralPath (Join-Path $SkillDir 'node_modules')) -and (Get-Command npm -ErrorAction SilentlyContinue)) {
     Write-Notice "[ts-rails] Building auditor inside $SkillDir..."
     $env:NODE_OPTIONS = "--max-old-space-size=$heapMb"
     & npm --prefix $SkillDir run build 1>&2
@@ -115,19 +129,24 @@ if (-not $hasHelp -and -not (Test-Path -LiteralPath $BuiltCli)) {
 }
 
 if ($mem.TotalMb -gt 0 -and $mem.AvailMb -gt 0) {
-  Write-Notice ("[ts-rails] RAM: {0} MB free / {1} MB total | profile={2} | heap={3} MB | recommended -j {4}" -f $mem.AvailMb, $mem.TotalMb, $prof.Profile, $heapMb, $prof.RecommendedJobs)
+  Write-Notice ("[ts-rails] RAM: {0} MB free / {1} MB total | profile={2} | heap={3} MB | runtime={4} | recommended -j {5}" -f $mem.AvailMb, $mem.TotalMb, $prof.Profile, $heapMb, $selectedRuntime, $prof.RecommendedJobs)
 } else {
-  Write-Notice ("[ts-rails] RAM: unknown | profile={0} | heap={1} MB | recommended -j {2}" -f $prof.Profile, $heapMb, $prof.RecommendedJobs)
+  Write-Notice ("[ts-rails] RAM: unknown | profile={0} | heap={1} MB | runtime={2} | recommended -j {3}" -f $prof.Profile, $heapMb, $selectedRuntime, $prof.RecommendedJobs)
 }
 
 $finalArgs = @($AuditArgs)
-$skipMemFlags = @('gate', 'trace', 'deps', 'rules', 'explain', 'doctor', 'init', 'watch', 'mcp') -contains $subcmd
+$skipMemFlags = @('gate', 'trace', 'deps', 'deno-perms', 'rules', 'explain', 'doctor', 'init', 'watch', 'mcp') -contains $subcmd
 if (-not $hasHelp -and -not $skipMemFlags) {
   if (-not $hasMaxMem) { $finalArgs += @('--max-memory-mb', "$heapMb") }
   if ($prof.Profile -eq 'low' -and -not $hasMode -and -not $hasLowMem) {
     Write-Notice '[ts-rails] Low-memory profile: adding --low-memory to stay in syntax mode.'
     $finalArgs += '--low-memory'
   }
+}
+
+if ($selectedRuntime -eq 'deno') {
+  & deno run --no-prompt --allow-read --allow-env --allow-write --allow-run "--v8-flags=--max-old-space-size=$heapMb" $CliEntry @finalArgs
+  exit $LASTEXITCODE
 }
 
 if ($env:NODE_OPTIONS) {

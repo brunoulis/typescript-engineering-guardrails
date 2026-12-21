@@ -14,6 +14,7 @@ import { analyzeProject } from './dependency-graph.js';
 import { externalTools } from './external-tools.js';
 import { inspectFrameworks } from '../rules/frameworks.js';
 import { inspectSql } from '../rules/sql.js';
+import { inspectDenoConfigRules, inspectDenoSource } from '../rules/deno.js';
 export function audit(root: string, ts: Compiler, options: AuditOptions = {}): AuditReport {
   compilerAPI(ts);
   const { changed, changedBase, ...coreOptions } = options;
@@ -93,6 +94,7 @@ export function audit(root: string, ts: Compiler, options: AuditOptions = {}): A
       });
       if (config) {
         inspectDeno(source, ts, emit);
+        inspectDenoConfigRules(source, ts, emit);
         report.configsInspected++;
       } else {
         const resolved = typed?.sources.get(file);
@@ -100,6 +102,7 @@ export function audit(root: string, ts: Compiler, options: AuditOptions = {}): A
         inspectSource(resolved?.source ?? source, ts, emit, resolved ? semanticRules(ts, resolved.checker, resolved.program, options.concurrencyLimit) : undefined);
         inspectFrameworks(resolved?.source ?? source, ts, emit);
         inspectSql(resolved?.source ?? source, ts, emit);
+        inspectDenoSource(resolved?.source ?? source, ts, emit);
         inspectedSources.set(file, resolved?.source ?? source);
         report.filesInspected++;
       }

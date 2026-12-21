@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type ts from 'typescript';
 import type { Compiler } from '../types/report.js';
-import { collect, relative } from './project-discovery.js';
+import { collect, inside, relative } from './project-discovery.js';
 
 export interface RouteTrace {
   method: string;
@@ -80,9 +80,7 @@ const DB_METHOD_OPS = new Map<string, string>([
 ]);
 const SQL_KEYWORD_RE = /\b(SELECT|INSERT|UPDATE|DELETE|BEGIN)\b/i;
 
-function resolveRelativeImport(fromFile: string, spec: string, knownFiles: Set<string>): string | null {
-  if (!spec.startsWith('.')) return null;
-  const base = path.resolve(path.dirname(fromFile), spec);
+function resolveFileCandidate(base: string, knownFiles: Set<string>): string | null {
   const candidates: string[] = [base];
   const extMatch = /\.(m|c)?js$/.exec(base);
   if (extMatch) {
@@ -97,6 +95,66 @@ function resolveRelativeImport(fromFile: string, spec: string, knownFiles: Set<s
   }
   for (const cand of candidates) {
     if (knownFiles.has(cand)) return cand;
+  }
+  return null;
+}
+
+function loadDenoImportMap(root: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const strip = (text: string): string => text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, m => m.startsWith('"') ? m : '');
+  const readObj = (file: string): Record<string, unknown> | null => {
+    if (!fs.existsSync(file)) return null;
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink() || !inside(root, fs.realpathSync(file))) return null;
+      const raw: unknown = JSON.parse(strip(fs.readFileSync(file, 'utf8')));
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+    } catch {
+      return null;
+    }
+  };
+  const cfg = readObj(path.join(root, 'deno.json')) ?? readObj(path.join(root, 'deno.jsonc'));
+  if (!cfg) return map;
+  const addEntries = (obj: unknown): void => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      if (typeof v === 'string') map.set(k, v);
+    }
+  };
+  const importMapFile = cfg['importMap'];
+  if (typeof importMapFile === 'string') {
+    const ext = readObj(path.resolve(root, importMapFile));
+    addEntries(ext?.['imports']);
+  }
+  addEntries(cfg['imports']);
+  return map;
+}
+
+function resolveImportSpec(
+  root: string,
+  fromFile: string,
+  spec: string,
+  knownFiles: Set<string>,
+  importMap: Map<string, string>,
+): string | null {
+  if (spec.startsWith('.')) {
+    return resolveFileCandidate(path.resolve(path.dirname(fromFile), spec), knownFiles);
+  }
+  const exact = importMap.get(spec);
+  if (exact && exact.startsWith('.')) {
+    return resolveFileCandidate(path.resolve(root, exact), knownFiles);
+  }
+  let bestPrefix = '';
+  let bestTarget = '';
+  for (const [key, target] of importMap) {
+    if (key.endsWith('/') && spec.startsWith(key) && key.length > bestPrefix.length && target.startsWith('.')) {
+      bestPrefix = key;
+      bestTarget = target;
+    }
+  }
+  if (bestPrefix) {
+    const mapped = bestTarget + spec.slice(bestPrefix.length);
+    return resolveFileCandidate(path.resolve(root, mapped), knownFiles);
   }
   return null;
 }
@@ -125,7 +183,7 @@ function isFunctionNode(node: ts.Node, compiler: Compiler): node is ts.ArrowFunc
   return compiler.isArrowFunction(node) || compiler.isFunctionExpression(node);
 }
 
-function indexFile(file: string, rel: string, source: ts.SourceFile, knownFiles: Set<string>, compiler: Compiler): FileIndex {
+function indexFile(root: string, file: string, rel: string, source: ts.SourceFile, knownFiles: Set<string>, importMap: Map<string, string>, compiler: Compiler): FileIndex {
   const imports = new Map<string, { targetFile: string; importedName: string }>();
   const namespaceImports = new Map<string, string>();
   const locals = new Map<string, SymbolEntry>();
@@ -150,7 +208,7 @@ function indexFile(file: string, rel: string, source: ts.SourceFile, knownFiles:
 
   for (const stmt of source.statements) {
     if (compiler.isImportDeclaration(stmt) && !stmt.importClause?.isTypeOnly && compiler.isStringLiteral(stmt.moduleSpecifier)) {
-      const targetFile = resolveRelativeImport(file, stmt.moduleSpecifier.text, knownFiles);
+      const targetFile = resolveImportSpec(root, file, stmt.moduleSpecifier.text, knownFiles, importMap);
       if (!targetFile || !stmt.importClause) continue;
       if (stmt.importClause.name) {
         imports.set(stmt.importClause.name.text, { targetFile, importedName: 'default' });
@@ -400,6 +458,12 @@ function isRouteCall(
       return [{ method, path: routePath, handlers, receiver: recvName }];
     }
   }
+  if (prop === 'serve' && recvName === 'Deno' && call.arguments.length >= 1) {
+    const handler = call.arguments[call.arguments.length - 1];
+    if (handler && isFunctionNode(unwrapExpr(handler, compiler), compiler)) {
+      return [{ method: 'SERVE', path: '*', handlers: [handler], receiver: 'Deno' }];
+    }
+  }
   return [];
 }
 
@@ -412,12 +476,13 @@ export function traceProject(
   const maxHopsLimit = options.maxHops ?? 2;
   const inventory = collect(canonicalRoot, { excludeTests: true, ...(options.paths?.length ? { paths: options.paths } : {}) });
   const knownFiles = new Set(inventory.files);
+  const importMap = loadDenoImportMap(canonicalRoot);
   const indexes = new Map<string, FileIndex>();
 
   for (const file of inventory.files) {
     const text = fs.readFileSync(file, 'utf8');
     const source = compiler.createSourceFile(file, text, compiler.ScriptTarget.Latest, true, file.endsWith('.tsx') ? compiler.ScriptKind.TSX : compiler.ScriptKind.TS);
-    indexes.set(file, indexFile(file, relative(canonicalRoot, file), source, knownFiles, compiler));
+    indexes.set(file, indexFile(canonicalRoot, file, relative(canonicalRoot, file), source, knownFiles, importMap, compiler));
   }
 
   const routes: RouteTrace[] = [];

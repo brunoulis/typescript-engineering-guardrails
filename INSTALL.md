@@ -59,7 +59,7 @@ npm run check
 npm test
 ```
 
-Use `<skill>/scripts/run-audit.sh` (or `scripts/run-audit.ps1`) to run the auditor with automatic RAM caps and `--low-memory` protection. To register the zero-dependency native MCP server (`scripts/ts-rails-mcp.cjs`) in Claude Code, Cursor, Codex, or Antigravity, copy [templates/mcp-config.json](templates/mcp-config.json) and replace the absolute path.
+Use `<skill>/scripts/run-audit.sh` (or `scripts/run-audit.ps1`) to run the auditor with automatic RAM caps and `--low-memory` protection (auto-falls back to `deno` if `node` is missing, or set `TS_RAILS_RUNTIME=deno`). To register the zero-dependency native MCP server (`scripts/ts-rails-mcp.cjs`) in Claude Code, Cursor, Codex, or Antigravity, copy [templates/mcp-config.json](templates/mcp-config.json) (Node) or [templates/mcp-config-deno.json](templates/mcp-config-deno.json) (Deno) and replace the absolute path.
 
 ## Confirm discovery and project routing
 

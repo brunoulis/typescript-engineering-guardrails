@@ -58,12 +58,16 @@ test('deps detects OK, LOCK_DRIFT, NOT_INSTALLED, UNLOCKED, and duplicate nested
 test('deps reads deno.jsonc imports and deno.lock', t => {
   const root = makeTemp(t, {
     'deno.jsonc': '{\n  // comment\n  "imports": { "@std/assert": "jsr:@std/assert@1.0.0" }\n}\n',
-    'deno.lock': '{}',
+    'deno.lock': JSON.stringify({
+      version: '5',
+      specifiers: { 'jsr:@std/assert@1.0.0': '1.0.0' },
+    }),
   });
   const report = inspectDeps(root);
   assert.equal(report.hasDenoConfig, true);
   assert.equal(report.entries.length, 1);
   assert.equal(report.entries[0]?.section, 'deno-imports');
+  assert.equal(report.entries[0]?.locked, '1.0.0');
   assert.equal(report.entries[0]?.status, 'OK');
 });
 
