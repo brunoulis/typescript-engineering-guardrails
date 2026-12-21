@@ -77,6 +77,9 @@ jobs:
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" watch --root examples/backend --once > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" rules --root examples/backend > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" explain SINGLE_IMPL_INTERFACE > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" trace --root examples/backend --format agent > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" deps --root examples/backend --format agent > /dev/null
+          printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | node "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs" | grep -q 'ts_rails_trace'
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" doctor --root examples/backend > /dev/null
           "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" init --root examples/backend --dry-run > /dev/null
           ./install.sh --project "$tmp_proj" --uninstall
@@ -101,6 +104,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 guardrails exited $LASTEXITCODE" }
             & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" explain SINGLE_IMPL_INTERFACE | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 explain exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" trace --root examples/backend --format agent | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 trace exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" deps --root examples/backend --format agent | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 deps exited $LASTEXITCODE" }
             .\install.ps1 -Project $tmpProj -Uninstall
             if (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails") { throw 'Canonical dir was not removed' }
           } finally {

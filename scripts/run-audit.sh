@@ -181,7 +181,7 @@ else
 fi
 
 case "$subcmd" in
-  gate|rules|explain|doctor|init|watch) skip_mem_flags=1 ;;
+  gate|trace|deps|rules|explain|doctor|init|watch|mcp) skip_mem_flags=1 ;;
   *) skip_mem_flags=0 ;;
 esac
 

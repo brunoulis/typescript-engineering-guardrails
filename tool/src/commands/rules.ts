@@ -15,6 +15,13 @@ const RULES_HEADER =
 const USAGE =
   'Usage: node scripts/ts-rails-audit.cjs rules [--root DIR] [--add RULE] [--format text|json] [--output FILE]';
 
+export interface RulesResult {
+  file: string;
+  rules: string[];
+  added: string[];
+  skipped: string[];
+}
+
 export function loadProjectRules(root: string): string[] {
   const file = path.join(root, PROJECT_RULES_REL);
   if (!fs.existsSync(file)) return [];
@@ -37,6 +44,44 @@ export function projectRulesReminder(root: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function runRules(root: string, additions: string[] = []): RulesResult {
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    throw Error('--root is not an existing directory: ' + root);
+  }
+  const canonicalRoot = fs.realpathSync.native(path.resolve(root));
+  const file = path.join(canonicalRoot, PROJECT_RULES_REL);
+  const rules = loadProjectRules(canonicalRoot);
+  const added: string[] = [];
+  const skipped: string[] = [];
+  for (const raw of additions) {
+    const normalized = raw.trim().replace(/\s+/g, ' ');
+    if (!normalized) throw Error('--add rule cannot be empty');
+    if (rules.includes(normalized)) skipped.push(normalized);
+    else {
+      rules.push(normalized);
+      added.push(normalized);
+    }
+  }
+  if (added.length > 0) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : RULES_HEADER;
+    const prefix = existing.length === 0 || existing.endsWith('\n') ? existing : existing + '\n';
+    const lines = added.map(r => `- ${r}`).join('\n') + '\n';
+    fs.writeFileSync(file, prefix + lines, 'utf8');
+  }
+  return { file: PROJECT_RULES_REL, rules, added, skipped };
+}
+
+export function formatRulesText(result: RulesResult): string {
+  if (result.rules.length === 0) {
+    return `No project rules found in ${result.file}. Add one with --add "<rule>".`;
+  }
+  const out = [`Project rules (${result.file}):`, ...result.rules.map(r => `- ${r}`)];
+  if (result.added.length > 0) out.push('', `Added ${result.added.length} rule(s).`);
+  if (result.skipped.length > 0) out.push(`Skipped ${result.skipped.length} duplicate rule(s).`);
+  return out.join('\n');
 }
 
 export function rulesMain(args: string[]): number {
@@ -62,44 +107,8 @@ export function rulesMain(args: string[]): number {
       }
     }
     if (format !== 'text' && format !== 'json') throw Error('Invalid format: ' + format);
-    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-      throw Error('--root is not an existing directory: ' + root);
-    }
-    const canonicalRoot = fs.realpathSync.native(path.resolve(root));
-    const file = path.join(canonicalRoot, PROJECT_RULES_REL);
-    const rules = loadProjectRules(canonicalRoot);
-    const added: string[] = [];
-    const skipped: string[] = [];
-
-    for (const raw of additions) {
-      const normalized = raw.trim().replace(/\s+/g, ' ');
-      if (!normalized) throw Error('--add rule cannot be empty');
-      if (rules.includes(normalized)) {
-        skipped.push(normalized);
-      } else {
-        rules.push(normalized);
-        added.push(normalized);
-      }
-    }
-    if (added.length > 0) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : RULES_HEADER;
-      const prefix = existing.length === 0 || existing.endsWith('\n') ? existing : existing + '\n';
-      const lines = added.map(r => `- ${r}`).join('\n') + '\n';
-      fs.writeFileSync(file, prefix + lines, 'utf8');
-    }
-
-    let rendered: string;
-    if (format === 'json') {
-      rendered = JSON.stringify({ file: PROJECT_RULES_REL, rules, added, skipped }, null, 2);
-    } else if (rules.length === 0) {
-      rendered = `No project rules found in ${PROJECT_RULES_REL}. Add one with --add "<rule>".`;
-    } else {
-      const out = [`Project rules (${PROJECT_RULES_REL}):`, ...rules.map(r => `- ${r}`)];
-      if (added.length > 0) out.push('', `Added ${added.length} rule(s).`);
-      if (skipped.length > 0) out.push(`Skipped ${skipped.length} duplicate rule(s).`);
-      rendered = out.join('\n');
-    }
+    const result = runRules(root, additions);
+    const rendered = format === 'json' ? JSON.stringify(result, null, 2) : formatRulesText(result);
     if (output) writeOutput(output, rendered);
     else console.log(rendered);
     return 0;

@@ -13,16 +13,19 @@ import { sarif } from './reporters/sarif.js';
 import { agentReport } from './reporters/agent.js';
 import { prAuditReport } from './reporters/pr.js';
 import { guardrailsReport } from './reporters/guardrails.js';
+import { depsMain } from './commands/deps.js';
 import { generalDoctorMain } from './commands/doctor.js';
 import { explainMain } from './commands/explain.js';
 import { gateMain } from './commands/gate.js';
 import { initMain } from './commands/init.js';
 import { projectRulesReminder, rulesMain } from './commands/rules.js';
+import { traceMain } from './commands/trace.js';
 import { watchMain } from './commands/watch.js';
+import { startMcpServer } from './mcp/server.js';
 
 const USAGE =
   'Usage: node scripts/ts-rails-audit.cjs <command> [options]\n' +
-  'Commands: gate | rules | explain | doctor [oracle] | init | watch\n' +
+  'Commands: gate | trace | deps | rules | explain | doctor [oracle] | init | watch | mcp\n' +
   'Audit:    node scripts/ts-rails-audit.cjs --root DIR [--mode syntax|typed] [--project TSCONFIG] [--config JSON] ' +
   '[--path FILE_OR_DIR] [--changed] [--changed-base REF] [--exclude-tests] [--score] ' +
   '[--integration ' + INTEGRATIONS.join('|') + '] [--format text|json|sarif|agent|pr|guardrails] ' +
@@ -32,10 +35,13 @@ const USAGE =
 export function main(args: string[] = process.argv.slice(2)): number {
   const first = args[0];
   if (first === 'doctor') return generalDoctorMain(args.slice(1));
+  if (first === 'trace') return traceMain(args.slice(1));
+  if (first === 'deps') return depsMain(args.slice(1));
   if (first === 'rules') return rulesMain(args.slice(1));
   if (first === 'explain') return explainMain(args.slice(1));
   if (first === 'init') return initMain(args.slice(1));
   if (first === 'gate') return gateMain(args.slice(1));
+  if (first === 'mcp') { startMcpServer(); return 0; }
   if (first === 'watch') {
     void watchMain(args.slice(1)).then(code => { process.exitCode = code; });
     return 0;

@@ -7,12 +7,12 @@
 *Rails to prevent mistakes, not rails to impose abstractions.*
 
 [![CI](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml/badge.svg)](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml)
-![Skill v2.1.0](https://img.shields.io/badge/skill-v2.1.0-3178C6?style=flat-square)
-![Auditor v2.1.0](https://img.shields.io/badge/auditor-v2.1.0-235A97?style=flat-square)
+![Skill v2.2.0](https://img.shields.io/badge/skill-v2.2.0-3178C6?style=flat-square)
+![Auditor v2.2.0](https://img.shields.io/badge/auditor-v2.2.0-235A97?style=flat-square)
 ![Node >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-339933?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-[Quick Start](#quick-start) · [Modes & Philosophy](#modes-profiles--philosophy) · [Runtime Workflows](#runtime-workflows-node-bun-deno) · [Gate](#done-means-gate-passes) · [Audit Tool](#structural-audit-tool-ts-rails-audit) · [CI & Contracts](#ci-baselines--shared-contract) · [Memory Safety](#memory-safe-execution) · [Examples](#executable-examples) · [Repository Map](#repository-map)
+[Quick Start](#quick-start) · [Modes & Philosophy](#modes-profiles--philosophy) · [Runtime Workflows](#runtime-workflows-node-bun-deno) · [Gate](#done-means-gate-passes) · [Audit Tool](#structural-audit-tool-ts-rails-audit) · [Trace, Deps & MCP](#endpoint-tracer-r0a-deps--native-mcp-server) · [CI & Contracts](#ci-baselines--shared-contract) · [Memory Safety](#memory-safe-execution) · [Examples](#executable-examples) · [Repository Map](#repository-map)
 
 </div>
 
@@ -20,8 +20,9 @@
 
 Portable AI agent skill for **implementing, auditing, and refactoring TypeScript backends** on **Node.js, Bun, and Deno** (including Hono, Better Auth, Drizzle, PostgreSQL, TimescaleDB, and Oracle), paired with **`ts-rails-audit`**, a read-only static auditor with executable `gate`, `rules`, `explain`, `doctor`, `init`, and `watch` commands.
 
-- **Linear endpoints, max 1 hop** — keep request handling readable top-to-bottom (`validate → auth/tenant → direct Drizzle/SQL query → response`) in 1–2 flat files. **Drizzle / SQL is already the repository** — no default `Repository` classes, `service.ts` forwarding chains, `Row → Entity → DTO` double-mappers, or 4-subfolder micro-scaffolding.
+- **Linear endpoints, max 1 hop** — keep request handling readable top-to-bottom (`validate → auth/tenant → direct Drizzle/SQL query → response`) in 1–2 flat files, verified automatically by `trace`. **Drizzle / SQL is already the repository** — no default `Repository` classes, `service.ts` forwarding chains, `Row → Entity → DTO` double-mappers, or 4-subfolder micro-scaffolding.
 - **Anti-over-abstraction checks** — `--score` flags forwarding wrapper classes (`DELEGATING_LAYER`), single-implementation interfaces (`SINGLE_IMPL_INTERFACE`), and exact pass-through functions (`PASSTHROUGH_FUNCTION`).
+- **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 7 tools directly to Claude Code, Cursor, Codex, and Antigravity without shell wrappers, plus `deps` for instant `package.json` vs lockfile vs `node_modules` drift checks.
 - **Evidence before opinion** — grounded in resolved dependency versions (R0a), official declarations, and real HTTP/SQL integration suites; findings distinguish `CONFIRMED` defects from P2/P3 `HEURISTIC` leads.
 - **Token-efficient routing** — [`SKILL.md`](SKILL.md) stays compact, loads only the active mode (`modes/`) and relevant references, and uses `--format agent` / `--changed` / `watch` to keep output small.
 - **Strictly non-destructive defaults** — read-only audits never edit target sources, execute target scripts, or replace compilers; `scripts/run-audit.sh` (and `.ps1`) cap Node heap memory and stay in syntax mode under tight RAM.
@@ -292,6 +293,51 @@ npm run build
 <skill>/scripts/run-audit.sh watch --root . --interval-ms 1000
 node <skill>/scripts/package-context.cjs --task TASK.md       # compact patch context snapshot
 ```
+
+## Endpoint Tracer, R0a Deps & Native MCP Server
+
+### Endpoint & hop tracer (`trace`)
+
+Maps Hono, Express, and Fastify routes across validation, auth/tenant signals, call-graph hops, touched files, and DB operations—flagging `PINBALL_INDIRECTION` (`> --max-hops`, default `2`, or `>= 4` files), `UNVALIDATED_WRITE`, `NO_AUTH_SIGNAL`, and `MUTATION_NO_SCOPE`.
+
+```sh
+<skill>/scripts/run-audit.sh trace --root . --format agent
+<skill>/scripts/run-audit.sh trace --root . --max-hops 1 --format pr
+```
+
+### R0a version & lockfile inspector (`deps`)
+
+Read-only comparison of `package.json` (`engines`, `packageManager`, `overrides`, declared ranges), `package-lock.json` (plus detection of `bun.lock`/`pnpm-lock.yaml`/`yarn.lock` and nested duplicate versions), installed `node_modules/<pkg>/package.json`, and `deno.json(c)` / `deno.lock`. Never executes target code.
+
+```sh
+<skill>/scripts/run-audit.sh deps --root . --format agent
+<skill>/scripts/run-audit.sh deps --root . --all --format pr
+```
+
+### Native stdio MCP server (`ts-rails-mcp`)
+
+Zero-dependency JSON-RPC 2.0 MCP server (`scripts/ts-rails-mcp.cjs`, generated by `npm run build` from `tool/src/mcp-entry.cts`). Copy [templates/mcp-config.json](templates/mcp-config.json) into your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "typescript-engineering-guardrails": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs"]
+    }
+  }
+}
+```
+
+| MCP tool | Read-only | Purpose |
+| --- | --- | --- |
+| `ts_rails_audit` | yes | Static audit (`syntax` / `typed`, `--changed`, `--score`, `agent`/`text`/`pr`/`json`/`guardrails`) |
+| `ts_rails_trace` | yes | Endpoint route → validation → auth → hops → DB tracer |
+| `ts_rails_deps` | yes | R0a manifest vs lockfile vs installed version & duplicate inspector |
+| `ts_rails_gate` | no | Executable done-check (`typecheck`, `test`, `source`, `unfinished`, `audit`, `test-count`) |
+| `ts_rails_rules` | no | Read or append persistent rules in `ts/RULES.md` |
+| `ts_rails_explain` | yes | List all 31 rules or inspect one rule playbook |
+| `ts_rails_doctor` | yes | General environment/project doctor or Oracle Instant Client preflight (`oracle: true`) |
 
 ## CI, Baselines & Shared Contract
 

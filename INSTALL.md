@@ -48,9 +48,9 @@ With the [skills CLI 1.8.1](https://github.com/vercel-labs/skills/tree/v1.8.1) (
 npx --yes skills@1.8.1 add "<absolute-path-to-clean-skill-folder>" --skill typescript-engineering-guardrails --agent codex --copy
 ```
 
-## Optional tool preparation
+## Optional tool preparation & MCP server
 
-The skill instructions need no Node runtime. The optional auditor and its complete dev dependency set require Node **>=22.13.0** (full local checks recorded on 24.22.1) and the skill's locked TypeScript **6.0.3**. Run inside the installed skill folder, never inside the audited backend:
+The skill instructions need no Node runtime. The optional auditor, endpoint tracer, R0a deps inspector, native MCP server, and dev dependency set require Node **>=22.13.0** (full local checks recorded on 24.22.1) and the skill's locked TypeScript **6.0.3**. Run inside the installed skill folder, never inside the audited backend:
 
 ```sh
 npm ci --ignore-scripts
@@ -59,7 +59,7 @@ npm run check
 npm test
 ```
 
-Use `<skill>/scripts/run-audit.sh` (or `scripts/run-audit.ps1`) to run the auditor with automatic RAM caps and `--low-memory` protection.
+Use `<skill>/scripts/run-audit.sh` (or `scripts/run-audit.ps1`) to run the auditor with automatic RAM caps and `--low-memory` protection. To register the zero-dependency native MCP server (`scripts/ts-rails-mcp.cjs`) in Claude Code, Cursor, Codex, or Antigravity, copy [templates/mcp-config.json](templates/mcp-config.json) and replace the absolute path.
 
 ## Confirm discovery and project routing
 

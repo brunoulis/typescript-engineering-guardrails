@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "typescript-engineering-guardrails": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/typescript-engineering-guardrails/scripts/ts-rails-mcp.cjs"]
+    }
+  }
+}

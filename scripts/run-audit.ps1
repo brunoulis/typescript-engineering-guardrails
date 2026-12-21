@@ -121,7 +121,7 @@ if ($mem.TotalMb -gt 0 -and $mem.AvailMb -gt 0) {
 }
 
 $finalArgs = @($AuditArgs)
-$skipMemFlags = @('gate', 'rules', 'explain', 'doctor', 'init', 'watch') -contains $subcmd
+$skipMemFlags = @('gate', 'trace', 'deps', 'rules', 'explain', 'doctor', 'init', 'watch', 'mcp') -contains $subcmd
 if (-not $hasHelp -and -not $skipMemFlags) {
   if (-not $hasMaxMem) { $finalArgs += @('--max-memory-mb', "$heapMb") }
   if ($prof.Profile -eq 'low' -and -not $hasMode -and -not $hasLowMem) {
