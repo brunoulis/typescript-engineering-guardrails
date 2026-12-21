@@ -19,7 +19,7 @@ A grade describes the selected evidence, not correctness, security, test coverag
 | `duplication` | `DUPLICATE_BODY`: repeated function bodies with at least `cloneMinTokens` tokens (default 60). Each body after the first representative contributes one indication. |
 | `complexity` | `HIGH_COMPLEXITY`: per-function cyclomatic complexity greater than `complexityLimit` (default 15). |
 | `coupling` | `DEPENDENCY_CYCLE` and `FORBIDDEN_DEPENDENCY`: representative concrete runtime import cycles and explicitly configured forbidden dependencies. |
-| `useless-layers` | `DELEGATING_LAYER`: classes containing at least two forwarding methods, without explicit inheritance contracts or argument transformations. |
+| `useless-layers` | `DELEGATING_LAYER` (classes containing at least two forwarding methods, without explicit inheritance contracts or argument transformations), `SINGLE_IMPL_INTERFACE` (non-ambient interfaces with exactly one implementing class in scope and no `extends` or declaration merging), and `PASSTHROUGH_FUNCTION` (named functions/arrow functions that only forward their exact positional parameters to another call without transformation or added logic). |
 | `tests` | Selected source files without a runtime import/reexport path from selected test files. This does **not** measure code coverage, assertions, actual test execution, or behavioral relevance. Excluded tests and explicit `--path` scopes produce `null`. |
 
 All findings are P2/P3 `HEURISTIC`, and preserve source/test scope. The tests dimension supplies evidence without emitting a defect finding.

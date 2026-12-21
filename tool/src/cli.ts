@@ -3,18 +3,47 @@ import type { AuditOptions } from './types/report.js';
 import { audit } from './core/audit.js';
 import { getTS, message } from './core/compiler.js';
 import { readConfig } from './core/config.js';
+import { gitHeadRevision } from './core/git-scope.js';
+import { writeOutput } from './core/output.js';
 import { INTEGRATIONS, isIntegration } from './constants/integrations.js';
 import { compareBaseline, fingerprints, writeBaseline } from './core/baseline.js';
 import { textReport } from './reporters/text.js';
 import { jsonReport } from './reporters/json.js';
 import { sarif } from './reporters/sarif.js';
-import { doctorMain } from './doctor-cli.js';
+import { agentReport } from './reporters/agent.js';
+import { prAuditReport } from './reporters/pr.js';
+import { guardrailsReport } from './reporters/guardrails.js';
+import { generalDoctorMain } from './commands/doctor.js';
+import { explainMain } from './commands/explain.js';
+import { gateMain } from './commands/gate.js';
+import { initMain } from './commands/init.js';
+import { projectRulesReminder, rulesMain } from './commands/rules.js';
+import { watchMain } from './commands/watch.js';
+
+const USAGE =
+  'Usage: node scripts/ts-rails-audit.cjs <command> [options]\n' +
+  'Commands: gate | rules | explain | doctor [oracle] | init | watch\n' +
+  'Audit:    node scripts/ts-rails-audit.cjs --root DIR [--mode syntax|typed] [--project TSCONFIG] [--config JSON] ' +
+  '[--path FILE_OR_DIR] [--changed] [--changed-base REF] [--exclude-tests] [--score] ' +
+  '[--integration ' + INTEGRATIONS.join('|') + '] [--format text|json|sarif|agent|pr|guardrails] ' +
+  '[--output FILE] [--limit N] [--verbose] [--max-memory-mb MB] [--low-memory] ' +
+  '[--baseline JSON] [--write-baseline JSON] [--replace-baseline] [--fail-on-new] [--fail-on-signals]';
 
 export function main(args: string[] = process.argv.slice(2)): number {
-  if (args[0] === 'doctor') return doctorMain(args.slice(1));
+  const first = args[0];
+  if (first === 'doctor') return generalDoctorMain(args.slice(1));
+  if (first === 'rules') return rulesMain(args.slice(1));
+  if (first === 'explain') return explainMain(args.slice(1));
+  if (first === 'init') return initMain(args.slice(1));
+  if (first === 'gate') return gateMain(args.slice(1));
+  if (first === 'watch') {
+    void watchMain(args.slice(1)).then(code => { process.exitCode = code; });
+    return 0;
+  }
   try {
     let root = '.', format = 'text', fail = false, config: string | undefined;
     let baseline: string | undefined, destination: string | undefined, failNew = false, replace = false;
+    let output: string | undefined, limit = 10, verbose = false, lowMemory = false;
     const cli: AuditOptions = {};
     const value = (i: number): string => {
       const result = args[i];
@@ -27,9 +56,25 @@ export function main(args: string[] = process.argv.slice(2)): number {
         case '--format': format = value(++i); break;
         case '--config': config = value(++i); break;
         case '--path': (cli.paths ??= []).push(value(++i)); break;
+        case '--changed': cli.changed = true; break;
+        case '--changed-base': cli.changed = true; cli.changedBase = value(++i); break;
         case '--exclude-tests': cli.excludeTests = true; break;
         case '--score': cli.score = true; break;
         case '--project': cli.project = value(++i); break;
+        case '--output': output = value(++i); break;
+        case '--limit': {
+          const n = Number(value(++i));
+          if (!Number.isSafeInteger(n) || n < 1) throw Error('--limit must be a positive integer');
+          limit = n;
+          break;
+        }
+        case '--verbose': verbose = true; break;
+        case '--max-memory-mb': {
+          const n = Number(value(++i));
+          if (!Number.isSafeInteger(n) || n < 64) throw Error('--max-memory-mb must be an integer >= 64');
+          break;
+        }
+        case '--low-memory': lowMemory = true; break;
         case '--mode': {
           const mode = value(++i);
           if (mode !== 'syntax' && mode !== 'typed') throw Error('Invalid mode: ' + mode);
@@ -46,16 +91,19 @@ export function main(args: string[] = process.argv.slice(2)): number {
         case '--fail-on-new': failNew = true; break;
         case '--replace-baseline': replace = true; break;
         case '--help':
-          console.log('Usage: node scripts/ts-rails-audit.cjs doctor oracle [--root DIR] [--client-dir DIR] [--min-client MAJOR[.MINOR]] [--format text|json]\n       node scripts/ts-rails-audit.cjs --root DIR [--mode syntax|typed] [--project TSCONFIG] [--config JSON] [--path FILE_OR_DIR] [--exclude-tests] [--score] [--integration ' + INTEGRATIONS.join('|') + '] [--format text|json|sarif] [--baseline JSON] [--write-baseline JSON] [--replace-baseline] [--fail-on-new] [--fail-on-signals]');
+        case '-h':
+          console.log(USAGE);
           return 0;
         default: throw Error('Unknown argument ' + args[i]);
       }
     }
-    if (!['text', 'json', 'sarif'].includes(format)) throw Error('Invalid format: ' + format);
+    if (!['text', 'json', 'sarif', 'agent', 'pr', 'guardrails'].includes(format)) throw Error('Invalid format: ' + format);
     if (failNew && !baseline) throw Error('--fail-on-new requires --baseline');
     if (replace && !destination) throw Error('--replace-baseline requires --write-baseline');
+    if (cli.changed && destination) throw Error('Cannot combine --changed with --write-baseline');
     if (baseline && destination && path.resolve(baseline) === path.resolve(destination)) throw Error('Cannot compare and overwrite the same baseline in one invocation');
-    const options = { ...(config ? readConfig(config) : {}), ...cli };
+    const options: AuditOptions = { ...(config ? readConfig(config) : {}), ...cli };
+    if (lowMemory && !cli.mode) options.mode = 'syntax';
     const ts = getTS(root);
     const report = audit(root, ts, options);
     if (baseline || destination || format === 'sarif') fingerprints(report, ts);
@@ -67,7 +115,18 @@ export function main(args: string[] = process.argv.slice(2)): number {
       report.status = 'INCOMPLETE';
       for (const dimension of Object.values(report.score?.dimensions ?? {})) dimension.grade = null;
     }
-    console.log(format === 'json' ? jsonReport(report) : format === 'sarif' ? JSON.stringify(sarif(report), null, 2) : textReport(report));
+    const rulesReminder = projectRulesReminder(report.root);
+    let rendered: string;
+    switch (format) {
+      case 'json': rendered = jsonReport(report); break;
+      case 'sarif': rendered = JSON.stringify(sarif(report), null, 2); break;
+      case 'agent': rendered = agentReport(report, { limit, verbose, failOnSignals: fail, failOnNew: failNew, rulesReminder }); break;
+      case 'pr': rendered = prAuditReport(report, { limit, rulesReminder }); break;
+      case 'guardrails': rendered = guardrailsReport(report, { revision: gitHeadRevision(report.root) }); break;
+      default: rendered = textReport(report); break;
+    }
+    if (output) writeOutput(output, rendered);
+    else console.log(rendered);
     return report.status === 'INCOMPLETE' ? 1 : (fail && report.results.length) || (failNew && report.baseline?.added) ? 2 : 0;
   } catch (error) { console.error(message(error)); return 1; }
 }

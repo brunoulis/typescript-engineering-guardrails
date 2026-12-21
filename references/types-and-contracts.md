@@ -1,6 +1,6 @@
 # TypeScript correctness and runtime trust boundaries
 
-- Prefer placing type aliases/unions/brands in feature-local `types/` and object contracts/ports in `interfaces/`; runtime literals in `constants/`; schemas in `schemas/` (see `code-organization.md`). Avoid duplicated types when a validator or ORM schema is the real source of truth.
+- Colocate types with their owning schema or module by default; only separate into `types/`, `interfaces/`, `constants/`, and `schemas/` folders when the repository already uses that convention or the user asks for it (see `code-organization.md`). Avoid duplicated types when a validator or ORM schema is the real source of truth.
 - Prefer project `strict` type checking, with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` considered after compatibility assessment. Prevent regression on new files when legacy code cannot migrate all at once.
 - Avoid unsafe `any`; use `unknown` at trust boundaries then parse/narrow. `as` and non-null assertions need a written invariant or validation. `satisfies`, discriminated unions, exhaustiveness checks and domain-oriented types can improve guarantees when proportionate.
 - Distinguish opaque identifier types where accidental ID interchange creates genuine risk. Beware brand erasure when serializing; parsing still needed.

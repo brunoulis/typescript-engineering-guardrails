@@ -30,6 +30,82 @@ jobs:
         run: npm --prefix examples/backend ci --ignore-scripts
       - name: Verify scanner, labelled corpus and SQLite backend example
         run: npm run verify
+      - name: Run auditor self-gate
+        run: node scripts/ts-rails-audit.cjs gate --root . --skip typecheck,test,audit
+      - name: Validate repo docs, versions, and guardrails schema (POSIX)
+        if: runner.os != 'Windows'
+        shell: sh
+        run: |
+          tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ts-schema.XXXXXX")
+          trap 'rm -rf "$tmp_dir"' EXIT
+          node scripts/ts-rails-audit.cjs --root . --path tool/src/constants --format guardrails --output "$tmp_dir/complete.json"
+          node scripts/ts-rails-audit.cjs --root . --changed --format guardrails --output "$tmp_dir/incomplete.json"
+          python3 .github/scripts/verify-repo.py --validate-json "$tmp_dir/complete.json" --validate-json "$tmp_dir/incomplete.json"
+      - name: Validate repo docs, versions, and guardrails schema (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmpDir = Join-Path $env:RUNNER_TEMP ("ts-schema-" + [System.Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+          try {
+            node scripts/ts-rails-audit.cjs --root . --path tool/src/constants --format guardrails --output (Join-Path $tmpDir 'complete.json')
+            if ($LASTEXITCODE -ne 0) { throw "complete export exited $LASTEXITCODE" }
+            node scripts/ts-rails-audit.cjs --root . --changed --format guardrails --output (Join-Path $tmpDir 'incomplete.json')
+            if ($LASTEXITCODE -ne 0) { throw "incomplete export exited $LASTEXITCODE" }
+            python .github/scripts/verify-repo.py --validate-json (Join-Path $tmpDir 'complete.json') --validate-json (Join-Path $tmpDir 'incomplete.json')
+            if ($LASTEXITCODE -ne 0) { throw "verify-repo.py exited $LASTEXITCODE" }
+          } finally {
+            if (Test-Path $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
+          }
+      - name: Smoke test POSIX installer and RAM-safe wrapper
+        if: runner.os != 'Windows'
+        shell: sh
+        run: |
+          sh -n install.sh
+          sh -n scripts/run-audit.sh
+          tmp_proj=$(mktemp -d "${TMPDIR:-/tmp}/ts-rails-ci.XXXXXX")
+          trap 'rm -rf "$tmp_proj"' EXIT
+          ./install.sh --source . --project "$tmp_proj" --all --with-tool
+          test -f "$tmp_proj/.agents/skills/typescript-engineering-guardrails/SKILL.md"
+          test -f "$tmp_proj/.agents/skills/typescript-engineering-guardrails/modes/audit.md"
+          test -L "$tmp_proj/.claude/skills/typescript-engineering-guardrails"
+          test ! -d "$tmp_proj/.agents/skills/typescript-engineering-guardrails/assets"
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" --root examples/backend --format agent > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" --root examples/backend --format pr > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" --root examples/backend --format guardrails > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" gate --root examples/backend --skip typecheck,test,audit --format pr > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" watch --root examples/backend --once > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" rules --root examples/backend > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" explain SINGLE_IMPL_INTERFACE > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" doctor --root examples/backend > /dev/null
+          "$tmp_proj/.agents/skills/typescript-engineering-guardrails/scripts/run-audit.sh" init --root examples/backend --dry-run > /dev/null
+          ./install.sh --project "$tmp_proj" --uninstall
+          test ! -e "$tmp_proj/.agents/skills/typescript-engineering-guardrails"
+          test ! -L "$tmp_proj/.claude/skills/typescript-engineering-guardrails"
+      - name: Smoke test Windows installer and RAM-safe wrapper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmpProj = Join-Path ([System.IO.Path]::GetTempPath()) ("ts-rails-ci-" + [System.Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmpProj -Force | Out-Null
+          try {
+            .\install.ps1 -Source . -Project $tmpProj -All -WithTool
+            if (-not (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails\SKILL.md")) { throw 'Missing canonical SKILL.md' }
+            if (-not (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails\modes\audit.md")) { throw 'Missing modes/audit.md' }
+            if (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails\assets") { throw 'assets should be excluded' }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" --root examples/backend --format agent | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 agent exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" --root examples/backend --format pr | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 pr exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" --root examples/backend --format guardrails | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 guardrails exited $LASTEXITCODE" }
+            & "$tmpProj\.agents\skills\typescript-engineering-guardrails\scripts\run-audit.ps1" explain SINGLE_IMPL_INTERFACE | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "run-audit.ps1 explain exited $LASTEXITCODE" }
+            .\install.ps1 -Project $tmpProj -Uninstall
+            if (Test-Path "$tmpProj\.agents\skills\typescript-engineering-guardrails") { throw 'Canonical dir was not removed' }
+          } finally {
+            if (Test-Path $tmpProj) { Remove-Item -LiteralPath $tmpProj -Recurse -Force }
+          }
       - name: Measure the fixed corpus in separate processes
         if: runner.os == 'Linux'
         run: node dist/tool/bench/run.js --output '${{ runner.temp }}/benchmark-v2.json'

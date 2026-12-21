@@ -4,6 +4,7 @@ import type { SourceFile, Diagnostic } from 'typescript';
 import type { Compiler, AuditOptions, AuditReport, Finding, Emit } from '../types/report.js';
 import { compilerAPI, message } from './compiler.js';
 import { collect, relative, isTest } from './project-discovery.js';
+import { gitChangedFiles } from './git-scope.js';
 import { MAX_FILE_BYTES, DISCLAIMER } from '../constants/defaults.js';
 import { inspectSource, inspectDeno } from '../rules/syntax.js';
 import { typedProject } from './typed-project.js';
@@ -15,19 +16,50 @@ import { inspectFrameworks } from '../rules/frameworks.js';
 import { inspectSql } from '../rules/sql.js';
 export function audit(root: string, ts: Compiler, options: AuditOptions = {}): AuditReport {
   compilerAPI(ts);
-  options = validateOptions(options);
+  const { changed, changedBase, ...coreOptions } = options;
+  options = { ...validateOptions(coreOptions), ...(changed !== undefined ? { changed } : {}), ...(changedBase !== undefined ? { changedBase } : {}) };
   // Match the compiler's expansion of Windows 8.3 aliases before checking boundaries.
   root = fs.realpathSync.native(path.resolve(root));
   if (!fs.statSync(root).isDirectory()) throw Error('--root must be a directory');
   const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
   if (!Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) throw Error('maxFileBytes must be a positive integer');
-  const inventory = collect(root, options);
+  let inventory: { files: string[]; skipped: { path: string; reason: string }[]; testsExcluded: number };
+  let changedScope: { base: string; files: number } | undefined;
+  if (options.changed) {
+    const baseRef = options.changedBase ?? 'HEAD';
+    const git = gitChangedFiles(root, baseRef);
+    if (git.error) throw Error(git.error);
+    let files = git.files;
+    let testsExcluded = 0;
+    const skipped: { path: string; reason: string }[] = [];
+    if (options.paths?.length) {
+      const allowed = new Set(collect(root, { ...coreOptions, excludeTests: false }).files);
+      files = files.filter(f => allowed.has(f));
+    }
+    if (options.excludeTests) {
+      const kept: string[] = [];
+      for (const f of files) {
+        if (isTest(relative(root, f))) {
+          testsExcluded++;
+          skipped.push({ path: relative(root, f), reason: 'test scope' });
+        } else {
+          kept.push(f);
+        }
+      }
+      files = kept;
+    }
+    inventory = { files, skipped, testsExcluded };
+    changedScope = { base: baseRef, files: files.length };
+  } else {
+    inventory = collect(root, options);
+  }
   const inspectedSources = new Map<string, SourceFile>();
   const report: AuditReport = {
     schemaVersion: 1, root, compilerVersion: ts.version, status: 'COMPLETE',
     filesDiscovered: inventory.files.length, filesInspected: 0, configsInspected: 0,
     testsExcluded: inventory.testsExcluded, skipped: inventory.skipped,
     diagnostics: [], disclaimer: DISCLAIMER, results: [],
+    ...(changedScope ? { changedScope } : {}),
   };
   function diagnose(code: string, file: string, message: string, line = 1): void {
     report.diagnostics.push({ code, file: relative(root, file), line, message });
@@ -83,7 +115,7 @@ export function audit(root: string, ts: Compiler, options: AuditOptions = {}): A
     if (fs.lstatSync(file).isSymbolicLink()) diagnose('CONFIG_SYMLINK', file, 'Config symlink was not inspected');
     else inspect(file, true);
   }
-  if (inventory.files.length === 0) diagnose('NO_SOURCE_FILES', root, 'No TypeScript source files in selected scope');
+  if (inventory.files.length === 0 && !options.changed) diagnose('NO_SOURCE_FILES', root, 'No TypeScript source files in selected scope');
   if (typed || options.score || options.boundaries?.length) analyzeProject(root, ts, inspectedSources, options, report, typed);
   externalTools(root, inspectedSources, options, report);
   report.results = report.results.filter(f => options.rules?.[f.code] !== false);

@@ -1,6 +1,6 @@
 # Contributing — evidence before claims
 
-Preserve feature-local `types/`, `interfaces/` and `constants/`, runtime schemas in `schemas/`, and existing conventions without artificial wrappers. The auditor, tests, build scripts and examples are maintained in strict **TypeScript**. `scripts/ts-rails-audit.cjs` is a generated compatibility entry, not the implementation to edit. No additional maintained language/toolchain is needed.
+Keep code direct, flat, and colocated unless a package already follows separated `types/`/`interfaces/`/`constants/`/`schemas/` folders. The auditor, tests, build scripts and examples are maintained in strict **TypeScript**. `scripts/ts-rails-audit.cjs` is a generated compatibility entry, not the implementation to edit. No additional maintained language/toolchain is needed.
 
 ## Establish the actual versions
 

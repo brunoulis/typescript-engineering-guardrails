@@ -1,9 +1,12 @@
 ---
 name: typescript-engineering-guardrails
 license: MIT
-description: Use when implementing, auditing, reviewing, refactoring or migrating TypeScript backends on Node.js, Bun or Deno, including Hono, Better Auth, Drizzle, PostgreSQL and identified TimescaleDB usage.
+description: >-
+  Use when implementing, auditing, reviewing, refactoring or migrating TypeScript
+  backends on Node.js, Bun or Deno, including Hono, Better Auth, Drizzle,
+  PostgreSQL and identified TimescaleDB usage.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   family: "engineering-guardrails"
   tags:
     - typescript
@@ -21,14 +24,12 @@ metadata:
 
 # TypeScript engineering guardrails
 
-For small interactive edits, read the request, relevant sources, nearby tests and runner in one shell call. From a package root with ripgrep, substitute the actual brief, file patterns and installed skill path in this command.
+**Simplicity first — linear endpoints, max 1 hop:** write direct, flat, concrete TypeScript with the fewest justified moving parts. Keep each endpoint readable top-to-bottom (validate → auth/tenant → direct Drizzle/SQL query or transaction → response) in **at most 1 hop**. **Drizzle / SQL is already the repository** — never wrap it in `Repository` classes, `BaseRepository<T>`, service layers, `Row → Entity → DTO` double-mappers, `Result<T, E>` monads, single-implementation `interface`s, factories, DI containers, branded IDs, or single-use micro-helpers that force jumping around to trace one request. Colocate small features in 1–2 flat files; never invent `types/`/`interfaces/`/`constants/`/`schemas/` subfolder trees unless a second real implementation, distinct trust boundary, or existing repo convention requires them. Test endpoints directly with `app.request(...)` and a real test DB instead of inventing DI/repository seams just to avoid Hono in tests. Verify resolved dependency versions (R0a) before editing library-dependent code. For small edits, start with one scoped read (`rg` on the affected files, manifest, tests, and runner; or `node <skill-dir>/scripts/package-context.cjs --brief FILE`).
 
-```sh
-rg --heading --no-line-number --max-filesize 32K "^" -g "*.{ts,tsx,mts,cts}" -g "*.{test,spec}.*" -g "AGENTS.md" -g "package.json" -g "tsconfig*.json" -g "run-tests.*" -g "TASK.md" . "<skill-dir>/SKILL.md"
-```
+Patch source and focused tests together. Validate untrusted input at boundaries, enforce actor/tenant authorization, and bound async work. If failure may drain in-flight work, attach the rejection assertion before triggering failure. Settle all controlled peers independently of the aggregate, even for late rejections; await the assertion after settling peers and check the original reason (including falsy values). For iterator cleanup, fail a read and assert which acquired iterators close, in order, including the one that failed.
 
-Use explicit file paths for a larger package. If ripgrep is unavailable, `node <skill-dir>/scripts/package-context.cjs --brief FILE` returns a bounded snapshot. Inspect missing dependencies as needed.
+Verify in one pass using the project runner or bundled auditor via `scripts/run-audit.sh` (or `scripts/run-audit.ps1`). For fast iteration use `--format agent` with `--changed` (or `--changed-base REF`), `--format pr` for compact GitHub PR comments, or `watch --root .` for delta polling. Done means `gate --root .` (or project typecheck + tests) passes; never delete `.ts-guardrails/gate-baseline.json`, drop asserts, or weaken tests to pass. Read and record project rules via `rules --root .` (`ts/RULES.md`). Use `explain [RULE]`, `doctor --root .` (`doctor oracle` for Oracle preflight), and `init --root .` for playbooks, environment checks, and `.ts-rails.json` setup.
 
-Patch source and focused tests together. Use small shared fixtures. If failure may drain in-flight work, attach the rejection assertion before triggering failure. Settle all controlled peers independently of the aggregate, even for late rejections. A peer scheduled from the aggregate’s catch or finally can deadlock the test. Await the assertion after settling the peers. Check the original reason, including falsy values. For iterator cleanup, fail a read and assert which acquired iterators close, in order, including the one that failed.
+**Token budget:** never print `--format json`, `sarif`, or `guardrails` to stdout to read them yourself—use `--format agent` (with `--changed` / `--changed-base REF`), `watch`, or `gate`, and pass `--output FILE` for CI artifacts (`--format pr` for PR comments).
 
-Verify the edit in one shell call. Run the supplied checks, then any new tests the runner omits against that build. Propagate failures. If a diff check is useful, include it in this call after confirming the package is in a Git worktree. Report the results. Patch-only clients can use `scripts/package-context.cjs --task FILE`. For audits and migrations use the [engineering guide](engineering-guide.md).
+Mode (load only the active one): [audit](modes/audit.md), [implement](modes/implement.md), [refactor](modes/refactor.md), [deep-refactor](modes/deep-refactor.md). Open [engineering-guide.md](engineering-guide.md) only for wider audits, R0a migrations, or cross-cutting architecture; load individual `references/*.md` files only when relevant. Keep audits read-only. Patch-only clients can use `scripts/package-context.cjs --task FILE`. Report exact commands run and any uncovered scope.

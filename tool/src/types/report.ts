@@ -17,6 +17,7 @@ export interface AuditOptions {
   rules?: Record<string, boolean>; boundaries?: Boundary[];
   concurrencyLimit?: number; complexityLimit?: number; cloneMinTokens?: number;
   integrations?: IntegrationName[];
+  changed?: boolean; changedBase?: string;
 }
 export interface Edge { from: string; to: string; line: number; typeOnly: boolean }
 export interface Dimension { grade: number | null; evidence: { file: string; line: number; detail: string }[]; note: string }
@@ -29,4 +30,5 @@ export interface AuditReport {
   score?: { version: 1; dimensions: Record<string, Dimension> };
   baseline?: { added: number; known: number; absent: number; comparable: boolean };
   integrations?: { name: string; version: string; status: 'COMPLETE' | 'INCOMPLETE'; findings: number }[];
+  changedScope?: { base: string; files: number };
 }

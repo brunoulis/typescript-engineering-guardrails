@@ -27,6 +27,7 @@ test('doctor CLI exit codes: 0 OK, 2 too old, 1 usage', t => {
   const common = ['doctor', 'oracle', '--root', root, '--format', 'json'];
   assert.equal(main([...common, '--client-dir', path.join(root, 'c/instantclient_19_21')]), 0);
   assert.equal(main([...common, '--client-dir', path.join(root, 'c/instantclient_12_2')]), 2);
-  assert.equal(main(['doctor']), 1);
+  assert.equal(main(['doctor', '--root', root, '--format', 'json']), 0);
+  assert.equal(main(['doctor', 'unknown']), 1);
   assert.equal(main(['doctor', 'oracle', '--wat']), 1);
 });

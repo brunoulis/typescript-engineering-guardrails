@@ -1,0 +1,487 @@
+import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type ts from 'typescript';
+import type { Compiler } from '../types/report.js';
+import { audit } from '../core/audit.js';
+import { getTS, message } from '../core/compiler.js';
+import { writeOutput } from '../core/output.js';
+import { collect, isTest, relative } from '../core/project-discovery.js';
+import { prGateReport, type GateCheckSummary, type GateSummary } from '../reporters/pr.js';
+import { projectRulesReminder } from './rules.js';
+
+const USAGE =
+  'Usage: node scripts/ts-rails-audit.cjs gate [--root DIR] [--skip typecheck,test,audit] ' +
+  '[--repeat N] [--fail-on P2|P3] [--format text|json|pr] [--output FILE] [--limit N] [--gate-baseline FILE]';
+
+const SKIPPABLE = new Set(['typecheck', 'test', 'audit']);
+const DEFAULT_BASELINE_REL = '.ts-guardrails/gate-baseline.json';
+const HISTORY_REL = '.ts-guardrails/gate-history.jsonl';
+const HISTORY_GITIGNORE_REL = '.ts-guardrails/.gitignore';
+const STALL_AFTER = 3;
+
+export interface GateBaseline {
+  version: 1;
+  tests: number;
+  assertions: number;
+}
+
+export interface GateResult extends GateSummary {
+  failingItems: number;
+  tests: number;
+  assertions: number;
+  checks: GateCheckSummary[];
+}
+
+function readJsonFile(file: string): Record<string, unknown> | null {
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? raw as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseBaseline(text: string): GateBaseline | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const tests = obj['tests'];
+    const assertions = obj['assertions'];
+    if (
+      obj['version'] === 1 &&
+      typeof tests === 'number' && Number.isInteger(tests) && tests >= 0 &&
+      typeof assertions === 'number' && Number.isInteger(assertions) && assertions >= 0
+    ) {
+      return { version: 1, tests, assertions };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function readHeadBaseline(root: string, baselinePath: string): GateBaseline | null {
+  const rel = path.relative(root, baselinePath).split(path.sep).join('/');
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const result = spawnSync('git', ['show', `HEAD:${rel}`], { cwd: root, encoding: 'utf8' });
+  if (result.status !== 0) return null;
+  return parseBaseline(result.stdout);
+}
+
+function parseSourceFile(compiler: Compiler, file: string): { source: ts.SourceFile; errors: { line: number; text: string }[] } {
+  const text = fs.readFileSync(file, 'utf8');
+  const source = compiler.createSourceFile(file, text, compiler.ScriptTarget.Latest, true, file.endsWith('.tsx') ? compiler.ScriptKind.TSX : compiler.ScriptKind.TS);
+  const diags = (source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics;
+  const errors = diags.map(d => ({
+    line: source.getLineAndCharacterOfPosition(d.start ?? 0).line + 1,
+    text: compiler.flattenDiagnosticMessageText(d.messageText, '\n'),
+  }));
+  return { source, errors };
+}
+
+function findUnfinished(compiler: Compiler, source: ts.SourceFile, rel: string): string[] {
+  const hits: string[] = [];
+  const line = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const visit = (node: ts.Node): void => {
+    if (compiler.isThrowStatement(node) && compiler.isNewExpression(node.expression)) {
+      const expr = node.expression;
+      const firstArg = expr.arguments?.[0];
+      if (
+        compiler.isIdentifier(expr.expression) && expr.expression.text === 'Error' &&
+        firstArg && (compiler.isStringLiteral(firstArg) || compiler.isNoSubstitutionTemplateLiteral(firstArg)) &&
+        /^\s*(todo|not implemented|unimplemented)\b/i.test(firstArg.text)
+      ) {
+        hits.push(`${rel}:${line(node)}`);
+      }
+    }
+    if (compiler.isCallExpression(node) && compiler.isIdentifier(node.expression)) {
+      if (node.expression.text === 'notImplemented' || node.expression.text === 'todo') {
+        hits.push(`${rel}:${line(node)}`);
+      }
+    }
+    compiler.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+function countTestsAndAssertions(compiler: Compiler, source: ts.SourceFile): { tests: number; assertions: number } {
+  let tests = 0;
+  let assertions = 0;
+  const visit = (node: ts.Node): void => {
+    if (compiler.isCallExpression(node)) {
+      const callee = node.expression;
+      if (compiler.isIdentifier(callee)) {
+        if (callee.text === 'test' || callee.text === 'it') tests++;
+        else if (callee.text === 'assert' || callee.text === 'expect') assertions++;
+      } else if (compiler.isPropertyAccessExpression(callee)) {
+        if (compiler.isIdentifier(callee.expression)) {
+          if (callee.expression.text === 'Deno' && callee.name.text === 'test') tests++;
+          else if (callee.expression.text === 'assert') assertions++;
+        }
+      }
+    }
+    compiler.forEachChild(node, visit);
+  };
+  visit(source);
+  return { tests, assertions };
+}
+
+function fingerprintSources(files: string[]): string {
+  const hash = crypto.createHash('sha256');
+  for (const file of files) {
+    hash.update(file);
+    hash.update('\0');
+    hash.update(fs.readFileSync(file));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function parseHistoryLine(line: string): { fp: string; items: number } | null {
+  try {
+    const raw: unknown = JSON.parse(line);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj['fp'] === 'string' && typeof obj['items'] === 'number') {
+      return { fp: obj['fp'], items: obj['items'] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function recordStall(root: string, fingerprint: string, failingItems: number, passed: boolean): boolean {
+  const historyPath = path.join(root, HISTORY_REL);
+  if (passed) {
+    if (fs.existsSync(historyPath)) fs.unlinkSync(historyPath);
+    return false;
+  }
+  const guardDir = path.dirname(historyPath);
+  fs.mkdirSync(guardDir, { recursive: true });
+  const gitignorePath = path.join(root, HISTORY_GITIGNORE_REL);
+  if (!fs.existsSync(gitignorePath)) {
+    fs.writeFileSync(gitignorePath, 'gate-history.jsonl\n', 'utf8');
+  }
+  const entries: { fp: string; items: number }[] = [];
+  if (fs.existsSync(historyPath)) {
+    for (const line of fs.readFileSync(historyPath, 'utf8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const entry = parseHistoryLine(line);
+      if (entry) entries.push(entry);
+    }
+  }
+  const last = entries[entries.length - 1];
+  if (!last || last.fp !== fingerprint) {
+    entries.push({ fp: fingerprint, items: failingItems });
+    fs.writeFileSync(historyPath, entries.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+  }
+  if (entries.length < STALL_AFTER + 1) return false;
+  let bestBefore = Infinity;
+  const tailStart = entries.length - STALL_AFTER;
+  for (let i = 0; i < tailStart; i++) {
+    const entry = entries[i];
+    if (entry && entry.items < bestBefore) bestBefore = entry.items;
+  }
+  return entries.slice(tailStart).every(e => e.items >= bestBefore);
+}
+
+function runCommand(cmd: string, args: string[], cwd: string): { status: number | null; output: string } {
+  const result = spawnSync(cmd, args, {
+    cwd,
+    encoding: 'utf8',
+    shell: process.platform === 'win32' && cmd === 'npm',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return { status: result.status, output: ((result.stdout ?? '') + (result.stderr ?? '')).trim() };
+}
+
+function runTypecheck(root: string): GateCheckSummary {
+  const pkg = readJsonFile(path.join(root, 'package.json'));
+  const scripts = pkg?.['scripts'] && typeof pkg['scripts'] === 'object' ? pkg['scripts'] as Record<string, unknown> : null;
+  const hasTsconfig = fs.existsSync(path.join(root, 'tsconfig.json'));
+  const hasDeno = fs.existsSync(path.join(root, 'deno.json')) || fs.existsSync(path.join(root, 'deno.jsonc'));
+  const localTsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+
+  if (typeof scripts?.['check'] === 'string') {
+    const res = runCommand('npm', ['run', 'check'], root);
+    return res.status === 0
+      ? { name: 'typecheck', status: 'pass', detail: 'npm run check passed' }
+      : { name: 'typecheck', status: 'fail', detail: 'npm run check failed', locations: [res.output.split(/\r?\n/)[0] ?? 'check failed'], fix: 'npm run check' };
+  }
+  if (hasTsconfig && fs.existsSync(localTsc)) {
+    const res = runCommand(process.execPath, [localTsc, '--noEmit'], root);
+    return res.status === 0
+      ? { name: 'typecheck', status: 'pass', detail: 'tsc --noEmit passed' }
+      : { name: 'typecheck', status: 'fail', detail: 'tsc --noEmit failed', locations: [res.output.split(/\r?\n/)[0] ?? 'tsc failed'], fix: 'npx tsc --noEmit' };
+  }
+  if (hasDeno) {
+    const res = runCommand('deno', ['check', '.'], root);
+    return res.status === 0
+      ? { name: 'typecheck', status: 'pass', detail: 'deno check passed' }
+      : { name: 'typecheck', status: 'fail', detail: 'deno check failed', locations: [res.output.split(/\r?\n/)[0] ?? 'deno check failed'], fix: 'deno check .' };
+  }
+  return { name: 'typecheck', status: 'skip', detail: 'no check script, local tsc, or deno.json found' };
+}
+
+function runTests(root: string, repeat: number): GateCheckSummary {
+  const pkg = readJsonFile(path.join(root, 'package.json'));
+  const scripts = pkg?.['scripts'] && typeof pkg['scripts'] === 'object' ? pkg['scripts'] as Record<string, unknown> : null;
+  const hasDeno = fs.existsSync(path.join(root, 'deno.json')) || fs.existsSync(path.join(root, 'deno.jsonc'));
+  let cmd: string | null = null;
+  let args: string[] = [];
+  if (typeof scripts?.['test'] === 'string' && !scripts['test'].includes('no test specified')) {
+    cmd = 'npm';
+    args = ['test'];
+  } else if (hasDeno) {
+    cmd = 'deno';
+    args = ['test'];
+  }
+  if (!cmd) return { name: 'test', status: 'skip', detail: 'no test script configured' };
+
+  let failedRuns = 0;
+  let lastError = '';
+  for (let i = 0; i < repeat; i++) {
+    const res = runCommand(cmd, args, root);
+    if (res.status !== 0) {
+      failedRuns++;
+      lastError = res.output.split(/\r?\n/).find(l => l.trim().length > 0) ?? 'test failed';
+    }
+  }
+  if (failedRuns === 0) {
+    return { name: 'test', status: 'pass', detail: `${cmd} ${args.join(' ')} passed (${repeat} run${repeat === 1 ? '' : 's'})` };
+  }
+  const intermittent = repeat > 1 && failedRuns < repeat ? ' (intermittent)' : '';
+  return {
+    name: 'test',
+    status: 'fail',
+    detail: `failed ${failedRuns} of ${repeat} runs${intermittent}`,
+    locations: [lastError],
+    fix: `${cmd} ${args.join(' ')}`,
+  };
+}
+
+export function runGate(options: {
+  root: string;
+  skip?: Set<string>;
+  repeat?: number;
+  failOn?: 'P2' | 'P3';
+  baselineFile?: string;
+}): GateResult {
+  const canonicalRoot = fs.realpathSync.native(path.resolve(options.root));
+  const skip = options.skip ?? new Set<string>();
+  const repeat = options.repeat ?? 1;
+  const failOn = options.failOn ?? 'P2';
+  const baselinePath = options.baselineFile
+    ? path.resolve(options.baselineFile)
+    : path.join(canonicalRoot, DEFAULT_BASELINE_REL);
+
+  const checks: GateCheckSummary[] = [];
+  let failingItems = 0;
+
+  checks.push(skip.has('typecheck')
+    ? { name: 'typecheck', status: 'skip', detail: 'skipped via --skip' }
+    : runTypecheck(canonicalRoot));
+  if (checks[checks.length - 1]?.status === 'fail') failingItems++;
+
+  checks.push(skip.has('test')
+    ? { name: 'test', status: 'skip', detail: 'skipped via --skip' }
+    : runTests(canonicalRoot, repeat));
+  if (checks[checks.length - 1]?.status === 'fail') failingItems++;
+
+  const compiler = getTS(canonicalRoot);
+  const allFiles = collect(canonicalRoot, {}).files;
+  const prodFiles = allFiles.filter(f => !isTest(relative(canonicalRoot, f)));
+  const testFiles = allFiles.filter(f => isTest(relative(canonicalRoot, f)));
+
+  const parseLocations: string[] = [];
+  const unfinishedLocations: string[] = [];
+  for (const file of prodFiles) {
+    const rel = relative(canonicalRoot, file);
+    const parsed = parseSourceFile(compiler, file);
+    if (parsed.errors.length > 0) {
+      for (const e of parsed.errors) parseLocations.push(`${rel}:${e.line}`);
+    } else {
+      unfinishedLocations.push(...findUnfinished(compiler, parsed.source, rel));
+    }
+  }
+  if (parseLocations.length === 0) {
+    checks.push({ name: 'source', status: 'pass', detail: `${prodFiles.length} production file(s) parsed` });
+  } else {
+    failingItems += parseLocations.length;
+    checks.push({ name: 'source', status: 'fail', detail: `${parseLocations.length} syntax error(s)`, locations: parseLocations, fix: 'Fix syntax errors reported above' });
+  }
+
+  if (unfinishedLocations.length === 0) {
+    checks.push({ name: 'unfinished', status: 'pass', detail: 'no todo/notImplemented stubs in production code' });
+  } else {
+    failingItems += unfinishedLocations.length;
+    checks.push({ name: 'unfinished', status: 'fail', detail: `${unfinishedLocations.length} unfinished stub(s)`, locations: unfinishedLocations, fix: 'Implement or remove stubbed error paths' });
+  }
+
+  if (skip.has('audit')) {
+    checks.push({ name: 'audit', status: 'skip', detail: 'skipped via --skip' });
+  } else {
+    const report = audit(canonicalRoot, compiler, { excludeTests: true });
+    if (report.status === 'INCOMPLETE') {
+      failingItems += Math.max(1, report.diagnostics.length);
+      checks.push({
+        name: 'audit',
+        status: 'fail',
+        detail: `audit incomplete (${report.diagnostics.length} diagnostic(s))`,
+        locations: report.diagnostics.map(d => `${d.file}:${d.line}`),
+        fix: 'node scripts/ts-rails-audit.cjs --root . --format agent',
+      });
+    } else {
+      const triggering = report.results.filter(f => failOn === 'P3' || f.severity === 'P2');
+      if (triggering.length === 0) {
+        checks.push({ name: 'audit', status: 'pass', detail: `0 findings at >=${failOn} (${report.results.length} total)` });
+      } else {
+        failingItems += triggering.length;
+        checks.push({
+          name: 'audit',
+          status: 'fail',
+          detail: `${triggering.length} finding(s) at >=${failOn}`,
+          locations: triggering.map(f => `${f.file}:${f.line} ${f.code}`),
+          fix: 'node scripts/ts-rails-audit.cjs --root . --format agent',
+        });
+      }
+    }
+  }
+
+  let tests = 0;
+  let assertions = 0;
+  for (const file of testFiles) {
+    const parsed = parseSourceFile(compiler, file);
+    if (parsed.errors.length === 0) {
+      const counts = countTestsAndAssertions(compiler, parsed.source);
+      tests += counts.tests;
+      assertions += counts.assertions;
+    }
+  }
+  const working = fs.existsSync(baselinePath) ? parseBaseline(fs.readFileSync(baselinePath, 'utf8')) : null;
+  const head = readHeadBaseline(canonicalRoot, baselinePath);
+  const effective: GateBaseline | null = working && head
+    ? { version: 1, tests: Math.max(working.tests, head.tests), assertions: Math.max(working.assertions, head.assertions) }
+    : (working ?? head);
+
+  if (effective && (tests < effective.tests || assertions < effective.assertions)) {
+    const drops: string[] = [];
+    if (tests < effective.tests) drops.push(`tests ${tests} < baseline ${effective.tests}`);
+    if (assertions < effective.assertions) drops.push(`assertions ${assertions} < baseline ${effective.assertions}`);
+    failingItems += drops.length;
+    checks.push({
+      name: 'test-count',
+      status: 'fail',
+      detail: drops.join(', '),
+      fix: 'Restore removed tests/assertions or update gate baseline intentionally',
+    });
+  } else {
+    checks.push({ name: 'test-count', status: 'pass', detail: `${tests} test(s), ${assertions} assertion(s)${effective ? ` (baseline ${effective.tests}/${effective.assertions})` : ' (baseline initialized)'}` });
+  }
+
+  const passed = checks.every(c => c.status !== 'fail');
+  if (passed) {
+    const next: GateBaseline = {
+      version: 1,
+      tests: Math.max(tests, effective?.tests ?? 0),
+      assertions: Math.max(assertions, effective?.assertions ?? 0),
+    };
+    fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
+    fs.writeFileSync(baselinePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  }
+  const stalled = recordStall(canonicalRoot, fingerprintSources(prodFiles), failingItems, passed);
+  const rulesReminder = projectRulesReminder(canonicalRoot);
+  return { root: canonicalRoot, passed, stalled, failingItems, tests, assertions, checks, rulesReminder };
+}
+
+export function gateMain(args: string[]): number {
+  try {
+    let root = '.', format = 'text', output: string | undefined, limit = 5, repeat = 1;
+    let failOn: 'P2' | 'P3' = 'P2', baselineFile: string | undefined;
+    const skip = new Set<string>();
+    const value = (i: number): string => {
+      const result = args[i];
+      if (!result || result.startsWith('--')) throw Error('Missing value for ' + args[i - 1]);
+      return result;
+    };
+    for (let i = 0; i < args.length; i++) {
+      switch (args[i]) {
+        case '--root': root = value(++i); break;
+        case '--skip':
+          for (const part of value(++i).split(',')) {
+            const name = part.trim();
+            if (!SKIPPABLE.has(name)) throw Error(`Invalid --skip check: ${name} (allowed: ${[...SKIPPABLE].join(', ')})`);
+            skip.add(name);
+          }
+          break;
+        case '--repeat': {
+          const n = Number(value(++i));
+          if (!Number.isSafeInteger(n) || n < 1) throw Error('--repeat must be a positive integer');
+          repeat = n;
+          break;
+        }
+        case '--fail-on': {
+          const level = value(++i);
+          if (level !== 'P2' && level !== 'P3') throw Error('--fail-on must be P2 or P3');
+          failOn = level;
+          break;
+        }
+        case '--format': format = value(++i); break;
+        case '--output': output = value(++i); break;
+        case '--limit': {
+          const n = Number(value(++i));
+          if (!Number.isSafeInteger(n) || n < 1) throw Error('--limit must be a positive integer');
+          limit = n;
+          break;
+        }
+        case '--gate-baseline': baselineFile = value(++i); break;
+        case '--help':
+        case '-h':
+          console.log(USAGE);
+          return 0;
+        default:
+          throw Error('Unknown argument ' + args[i] + '\n' + USAGE);
+      }
+    }
+    if (!['text', 'json', 'pr'].includes(format)) throw Error('Invalid format: ' + format);
+    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+      throw Error('--root is not an existing directory: ' + root);
+    }
+    const result = runGate({ root, skip, repeat, failOn, ...(baselineFile ? { baselineFile } : {}) });
+    let rendered: string;
+    if (format === 'json') {
+      rendered = JSON.stringify(result, null, 2);
+    } else if (format === 'pr') {
+      rendered = prGateReport(result, { limit });
+    } else {
+      const lines: string[] = [];
+      if (result.rulesReminder) lines.push(result.rulesReminder);
+      for (const c of result.checks) {
+        lines.push(`${c.status.toUpperCase().padEnd(4)}  ${c.name.padEnd(11)} ${c.detail}`);
+        if (c.status === 'fail' && c.locations) {
+          for (const loc of c.locations.slice(0, limit)) lines.push(`      - ${loc}`);
+          if (c.locations.length > limit) lines.push(`      ... +${c.locations.length - limit} more`);
+        }
+        if (c.status === 'fail' && c.fix) lines.push(`      fix: ${c.fix}`);
+      }
+      if (result.stalled) {
+        lines.push(`stalled: ${STALL_AFTER} changes in a row did not reduce failing items (current=${result.failingItems}); stop and show the user what still fails.`);
+      }
+      lines.push(`gate: ${result.passed ? 'PASS' : 'FAIL'}`);
+      rendered = lines.join('\n');
+    }
+    if (output) writeOutput(output, rendered);
+    else console.log(rendered);
+    return result.passed ? 0 : 1;
+  } catch (error) {
+    console.error(message(error));
+    return 1;
+  }
+}

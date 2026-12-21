@@ -1,50 +1,56 @@
-# Install TypeScript backends Engineering Guardrails
+# Install TypeScript Engineering Guardrails
 
-Install only the language skill needed by the project. This repository distributes a portable skill folder with supporting resources; native plugin manifests, lifecycle hooks and persistent mode switches are not supplied.
+Install only the language skill needed by the project. This repository distributes a portable skill folder with supporting resources, universal one-command installers, and RAM-safe audit wrappers.
 
-## Choose scope and agent
+## One-command universal install
 
-The repository root containing `SKILL.md` is the skill folder. Keep its references, templates, examples and tool sources together. Use a clean checkout/release or a curated copy; do not ship `.git`, build outputs, caches, `node_modules`, credentials or external audit corpora. If the destination already contains a skill with this name, inspect and preserve local changes before replacing it.
+The installer stores one canonical copy in `.agents/skills/typescript-engineering-guardrails` (global `~/.agents/skills/...` or project-local with `--project .`) and creates symlinks (POSIX) or NTFS junctions (Windows) for every detected AI harness.
 
-| Agent | Project directory | Personal directory |
-|---|---|---|
-| Codex | `.agents/skills/typescript-engineering-guardrails/` | `~/.agents/skills/typescript-engineering-guardrails/` |
-| Claude Code | `.claude/skills/typescript-engineering-guardrails/` | `~/.claude/skills/typescript-engineering-guardrails/` |
-| Hermes Agent | `.hermes/skills/typescript-engineering-guardrails/` | `~/.hermes/skills/typescript-engineering-guardrails/` |
-
-Project paths are relative to the **consuming project**, not this source repository. In a mixed-language repo, select the affected package/task and install the relevant skills; installation does not make every installed skill relevant on every turn.
-
-## Option A: portable folder installation
-
-Copy the clean folder to one destination above, with `SKILL.md` directly inside `typescript-engineering-guardrails/`. Do not copy only SKILL.md or nest the repository folder twice. This route needs no Node/npm and does not run the bundled tools. With a verified Git repository URL, cloning directly into a new destination is another option; select a reviewed release or commit for reproducibility.
-
-## Option B: skills CLI
-
-The [skills CLI 1.8.1](https://github.com/vercel-labs/skills/tree/v1.8.1) requires Node >=22.20.0. This optional installer dependency is separate from the language's own toolchain. From the consuming project, replace the quoted path with a clean checkout of this skill:
+**macOS / Linux / WSL:**
 
 ```sh
-npx --yes skills@1.8.1 add "<absolute-path-to-clean-skill-folder>" --list
-npx --yes skills@1.8.1 add "<absolute-path-to-clean-skill-folder>" --skill typescript-engineering-guardrails --agent codex --copy
-npx --yes skills@1.8.1 list --agent codex
+curl -fsSL https://raw.githubusercontent.com/brunoulis/typescript-engineering-guardrails/main/install.sh | sh
 ```
 
-Choose `--agent claude-code` or `--agent hermes-agent` for those hosts. Add `--global` only for an intentional personal installation. `--copy` avoids relying on symlink privileges. The first `--yes` belongs to npx; the installer still presents its own confirmation. Do not use `--all` to install unrelated skills/agents.
+**Windows (PowerShell):**
 
-A published, verified GitHub source can replace the local path, using `owner/repository@<reviewed-tag-or-full-commit>`. Confirm that revision contains this skill and its resources; local improvements are not available remotely until published. Local-source copies are not assumed to auto-update from GitHub.
+```powershell
+irm https://raw.githubusercontent.com/brunoulis/typescript-engineering-guardrails/main/install.ps1 | iex
+```
 
-## Confirm discovery and language scope
+### Common installer flags
 
-Refresh the host's skill list or start a new session if needed. Verify the installed file, exact skill name and relevant references. Then request:
+| Flag | PowerShell | Purpose |
+| --- | --- | --- |
+| `--global` | `-Global` | Install for the current user (default) |
+| `--project [dir]` | `-Project <dir>` | Install into a project directory (default `.`) |
+| `--agent <list>` | `-Agent <list>` | Comma-separated agents (`agents`/`codex`/`antigravity`, `claude-code`, `cursor`, `gemini-cli`, `opencode`, `windsurf`, `copilot`, `hermes`, `roo`, `cline`) |
+| `--all` | `-All` | Link all 10 supported harnesses |
+| `--copy` | `-Copy` | Copy files instead of symlinks/junctions |
+| `--with-tool` | `-WithTool` | Run `npm ci --ignore-scripts && npm run build` inside the installed skill copy when free RAM >= 768 MB |
+| `--max-memory-mb <MB>` | `-MaxMemoryMb <MB>` | Override detected Node heap cap (`>= 64`) |
+| `--ref <git-ref>` | `-Ref <git-ref>` | Branch, tag, or commit to download (default `main`) |
+| `--source <dir>` | `-Source <dir>` | Install from a local directory instead of downloading |
+| `--dry-run` | `-DryRun` | Preview planned actions and detected RAM without writing |
+| `--list-agents` | `-ListAgents` | Print supported harnesses and target paths |
+| `--uninstall` | `-Uninstall` | Remove only the managed installation and links |
+| `--force` | `-Force` | Overwrite an unmanaged directory or bypass the `--with-tool` low-RAM guard |
 
-> Use `typescript-engineering-guardrails`. Review this TypeScript backend in audit mode. Verify actual runtime/library versions, input validation, authorization and async bounds. Preserve our types/interfaces/constants convention and report syntax leads separately from confirmed bugs.
+Environment overrides: `TS_RAILS_SCOPE`, `TS_RAILS_PROJECT`, `TS_RAILS_AGENTS`, `TS_RAILS_ALL`, `TS_RAILS_COPY`, `TS_RAILS_WITH_TOOL`, `TS_RAILS_REF`, `TS_RAILS_SOURCE`, `TS_RAILS_MAX_MEM_MB`, `TS_RAILS_FORCE`.
 
-Scope: TypeScript backends on Node, Bun or Deno, with the target runtime and library versions verified. Preserve feature-local types/, interfaces/ and constants/, with runtime validators in schemas/. This is not a universal frontend/UI skill.
+## Portable folder or `skills` CLI
 
-A successful file copy or CLI listing proves placement, not that a running host loaded or followed the instructions. Check the host's skill picker/explicit invocation and inspect its response. Resolve duplicate copies with the same name if the wrong revision loads; do not assume hosts merge them.
+You can also copy the clean repository folder directly into `.agents/skills/typescript-engineering-guardrails/`, `.claude/skills/typescript-engineering-guardrails/`, or `~/.agents/skills/typescript-engineering-guardrails/`.
+
+With the [skills CLI 1.8.1](https://github.com/vercel-labs/skills/tree/v1.8.1) (Node >=22.20.0):
+
+```sh
+npx --yes skills@1.8.1 add "<absolute-path-to-clean-skill-folder>" --skill typescript-engineering-guardrails --agent codex --copy
+```
 
 ## Optional tool preparation
 
-The instructions need no Node runtime. Version 2.0.0 remains a local release candidate until aggregate verification and independent review are recorded. The optional auditor and its complete development-tool dependency set require Node >=22.13.0 and the skill's own locked TypeScript 6.0.3 dependency. Local full validation uses Node 24.22.1. The maintained tool source is strict TypeScript; the legacy CommonJS entry is generated and must be built before first invocation after a clean installation. Run inside the installed skill folder, not the audited backend:
+The skill instructions need no Node runtime. The optional auditor and its complete dev dependency set require Node **>=22.13.0** (full local checks recorded on 24.22.1) and the skill's locked TypeScript **6.0.3**. Run inside the installed skill folder, never inside the audited backend:
 
 ```sh
 npm ci --ignore-scripts
@@ -53,18 +59,12 @@ npm run check
 npm test
 ```
 
-The independent SQLite, PostgreSQL backend and PostgreSQL/TimescaleDB data packages each require their own locked install. See CONTRIBUTING.md for `npm run verify` and the separate `npm run verify:data`, which additionally requires Docker and the documented real Bun/Deno executors. Installing those prerequisites is distinct from installing the skill. Installing this skill does not change a Bun/Deno application's runtime or dependencies.
+Use `<skill>/scripts/run-audit.sh` (or `scripts/run-audit.ps1`) to run the auditor with automatic RAM caps and `--low-memory` protection.
 
-Use the project's own versions for its checks. Installing the skill does not authorize dependency upgrades, builds of an arbitrary target, source cleanup or adding CI to that target. Full contributor checks are in [CONTRIBUTING.md](CONTRIBUTING.md).
+## Confirm discovery and project routing
 
-## Optional project routing and maintenance
+Refresh your host's skill list or start a new session, then ask:
 
-If persistent project guidance is wanted, merge the language-scoped paragraph from [the routing template](templates/always-on-agent-rule.md) into the existing AGENTS.md/CLAUDE.md or supported host configuration. Preserve existing instructions. Keep detailed guidance in the skill; do not paste its entire contents into every prompt or enforce it on unrelated languages.
+> Use `typescript-engineering-guardrails` in audit mode. Check actual runtime/library versions, validation, authorization, async bounds, and unnecessary abstractions. Keep the audit read-only.
 
-For an update, review the source/revision diff and any tool requirements, preserve local customization, replace/update only this skill and repeat discovery and relevant tool checks. Do not bulk-update language dependencies. For removal, remove only this skill's verified installation/copy/link and its own optional routing paragraph; keep other skills and project instructions.
-
-## Basis and verification limits
-
-The distribution pattern is informed by [Ponytail installation](https://github.com/DietrichGebert/ponytail/blob/main/INSTALL.md) and [agent portability](https://github.com/DietrichGebert/ponytail/blob/main/docs/agent-portability.md): shared skill content with host-specific installation. Ponytail's plugin commands require its adapters; they are not commands for this repository.
-
-Paths checked against official [Codex](https://learn.chatgpt.com/docs/build-skills), [Claude Code](https://code.claude.com/docs/en/skills) and [Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills/) documentation on 2026-11-14. CLI flags and agent IDs checked against [skills 1.8.1](https://github.com/vercel-labs/skills/blob/v1.8.1/docs/commands.md). Host discovery and OS support must be reported separately from an installer smoke test.
+If persistent project guidance is wanted, merge the short snippet from [templates/always-on-agent-rule.md](templates/always-on-agent-rule.md) into your existing `AGENTS.md` or `CLAUDE.md`. Do not paste the entire skill into every prompt.

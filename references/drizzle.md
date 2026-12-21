@@ -2,6 +2,8 @@
 
 Drizzle is an ORM-specific layer. Load [PostgreSQL](postgresql.md) when that server is actually used and [TimescaleDB](timescaledb.md) only when extension usage is identified. SQL constraints, isolation, role/RLS behavior, pool budgets and operational migrations belong to those modules regardless of ORM choice.
 
+- **No Repository wrappers over Drizzle:** Drizzle **is** already the query/repository layer. Call `db.select`, `db.insert`, `db.update`, `db.delete`, and `db.transaction` directly inside the endpoint handler (or in a shared query function only when called from **2+ places** or coordinating a complex multi-table transaction).
+- **Project columns directly:** use explicit `.select({ ... })` and `.returning({ ... })` projections to return the exact response shape instead of building `Row → Entity → DTO` double-mappers.
 - Verify installed Drizzle version, dialect, driver, adapter/plugins, schema/migrations and transaction support before changing APIs. Type inference does not validate external input or authorization.
 - Put tenant/owner predicates in the actual read/update/delete operation. Use tenant-aware PK/FK/UNIQUE/CHECK invariants where the business contract requires them, and test with an effective restricted role.
 - Parse unknown HTTP data into an explicit writable-field schema; pass allowlisted values to `.values()`/`.set()`. Do not spread an entire request object into persistence.

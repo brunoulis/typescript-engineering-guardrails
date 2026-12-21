@@ -1,83 +1,49 @@
-# Code organization: `types/`, `interfaces/`, `constants/` without architecture slop
+# Code organization: colocation first, optional folder separation
 
-## Project preference / default convention
+## Default: colocate flat per feature
 
-When building or extending a modular TypeScript backend, organize reusable declarations in **separate, feature-local folders**:
+Keep code that changes together in the **same file** (1 file for small CRUD/endpoints, 2–3 flat files as complexity grows). Do **not** split tiny 2–15 line schemas, types, constants, or interfaces into four subdirectories by default:
 
 ```text
 src/
   modules/
-    notifications/
-      routes.ts
-      service.ts                        # only if useful
-      schemas/
-        notification.schema.ts         # Zod/Valibot runtime validation
-      types/
-        notification.types.ts          # unions, aliases, branded IDs, inferred types
-      interfaces/
-        notification-sender.interface.ts # real outbound port
-      constants/
-        notification.constants.ts      # runtime status sets, defaults, topic names
-    users/
-      routes.ts
-      schemas/
-      types/
-      interfaces/
-      constants/
-  shared/
-    types/                             # only when truly cross-feature
-    interfaces/
-    constants/
+    notifications.ts   # default for small features: schema, types, constants, handler together
+    orders/
+      routes.ts        # 2-3 flat files when the feature genuinely grows
+      queries.ts
+      schema.ts
 ```
 
-This is a *location preference*, not an order to create every file or a new interface per function. Do not generate empty folders. For tiny features, a nearby single file may remain preferable unless the user asks for strict separation. Preserve existing repo organization during narrow bugfixes.
+When a feature stays small, colocation reduces jump overhead, eliminates micro-file clutter, avoids unnecessary barrel exports, and makes HTTP → SQL immediately traceable.
 
-## Rules for each folder
+## When separate folders ARE justified
 
-### `types/`: aliases, transformations and domain variants
-- Type aliases (`type UserId = string & { readonly __brand: unique symbol }`), unions, discriminated unions, generics, mapped types, DTO types derived from schemas, and aliases to external types.
-- Prefer `z.infer<typeof schema>`, Drizzle `$inferSelect`/`$inferInsert` or equivalent from the single authoritative schema rather than manually reproducing fields. Import a schema **as a type source only when the dependency graph remains appropriate**; use `import type` for generated aliases where possible.
-- Do not place input validation or actual JS constants here, and do not call unsafe casts validation.
+Use dedicated `types/`, `interfaces/`, `constants/`, and `schemas/` folders **only** when:
+1. The **existing repository already follows** that convention (preserve local consistency during edits and bugfixes), **or**
+2. The **user explicitly requests** separated folders, **or**
+3. A large module has enough distinct declarations that flat files genuinely hurt navigation.
 
-### `interfaces/`: meaningful object contracts and ports
-- Declare stable object-shaped contracts, dependency ports, service/provider interfaces, adapters and lifecycle contracts **when they express a real boundary**. Plain domain object interfaces are also fine when consistent with the repo.
-- Do not force `interface IUsersService` for each `UsersService`. A function type or inferred return type may be clearer. Avoid abstract bases and generics created solely to populate this folder.
-- Consistent file naming (`user-repository.interface.ts` or `user-repository.ts`) matters more than prefixing every name with `I`. Use `import type` and `export type` where suitable to avoid runtime imports and accidental cycles.
+In those repositories:
+- Put runtime validators (Zod/Valibot/Standard Schema) in `schemas/` and derive types via `z.infer<typeof schema>` or Drizzle `$inferSelect`/`$inferInsert`—never duplicate fields manually.
+- Put type aliases, unions, and domain variants in `types/` (use `import type` / `export type`).
+- Put **real** object contracts/outbound ports in `interfaces/`—never force `interface IFoo` for a single concrete class.
+- Put `as const` runtime values, limits, and event names in `constants/`—never secrets, mutable caches, or live clients.
+- Promote definitions to `shared/*` only with a **real second consumer** and stable shared meaning.
+- Never create empty scaffolding folders or placeholder files.
 
-### `constants/`: runtime values and policies
-- `as const` status sets, well-scoped event names, domain limits, fixed headers, topic identifiers, immutable mapping tables and protocol values. Make values `readonly`/`as const` where useful, deriving unions if needed:
-
-```ts
-// constants/notification.constants.ts
-export const NOTIFICATION_CHANNELS = ['email', 'push', 'in_app'] as const
-
-// types/notification.types.ts
-import type { NOTIFICATION_CHANNELS } from '../constants/notification.constants'
-export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number]
-```
-
-- Do **not** put environment secrets, changing config, mutable caches, live clients or auth tokens in constant modules. Validate environment variables in `config/` and inject resolved config where lifecycle/testability matters. Avoid mega `constants/index.ts` dumps.
-
-### `schemas/` (separate): runtime truth
-- A TypeScript interface is erased at runtime. Hono request bodies, Better Auth callbacks, queue messages and external JSON require the right runtime checks. Put Zod/Valibot/Standard Schema validators in `schemas/` and derive types where appropriate.
-- Keep stable HTTP DTOs distinct from DB row types when exposing persistence internals would create risk or coupling. Reuse types only when semantics and lifecycle genuinely match.
-
-## Dependency direction, exports and imports
-- Modules own their declarations. `shared/*` requires a real second consumer and stable shared meaning, not similar spellings.
+## Dependency direction and imports
 - Avoid feature A importing internals from feature B; expose a deliberate contract, not a barrel exporting everything.
-- Avoid circular imports and barrels that trigger side effects. Use type-only imports when possible, and verify toolchain handling of `verbatimModuleSyntax`/ESM under the actual Node/Bun/Deno setup.
-- Never force all interfaces into a single global `src/interfaces` disconnected from feature ownership; feature-local separation is preferable. For a small single-domain app, top-level `types/`, `interfaces/`, `constants/` may be reasonable.
+- Avoid circular imports and barrels that trigger side effects. Use `import type` where possible and verify `verbatimModuleSyntax`/ESM behavior under the actual Node/Bun/Deno setup.
+- Never force all interfaces into a disconnected global `src/interfaces` folder.
 
 ## Review checklist for agents
-1. Is it owned by the correct feature? Is there a reason to promote it to `shared`?
-2. Is this a `type`, `interface`, runtime `constant`, or runtime `schema`?
-3. Are we duplicating a contract that already has an authoritative schema?
-4. Does the interface represent a real boundary or exist only to imitate Java/C# architecture?
-5. Did this change create a cycle or expose domain internals?
-6. Could a neighboring simpler design preserve behavior with less indirection?
-7. Are the folders populated naturally, without empty scaffolding?
+1. Would 1–2 flat colocated files be clearer than splitting into subfolders?
+2. Am I duplicating a contract that already has an authoritative schema or ORM type?
+3. Does this `interface` have 2+ real implementations or a genuine boundary (otherwise inline/remove)?
+4. Did I create any tiny 2–15 line file or empty folder purely for symmetry?
+5. Did this change introduce a cycle or expose DB/auth internals?
+6. If the repo already uses `types/`/`interfaces/`/`constants/`/`schemas/`, am I following it without inventing extra abstractions?
 
 ## Refactors of existing folders
 - First map usage/imports and public contracts; avoid wholesale folder rearrangements during unrelated work.
-- Move definitions in small mechanical commits, keep stable re-exports temporarily if consumers depend on paths, run `tsc` and tests, inspect actual emitted JS/import behavior in the target runtime.
-- Separating declarations into directories is a legitimate stated team preference; do not downgrade it as "slop" merely because it adds a directory. The anti-slop gate applies to *invented abstractions and duplication*, not the folder organization itself.
+- Move definitions in small mechanical commits, keep stable re-exports temporarily if consumers depend on paths, run `tsc` and tests, and inspect actual runtime import behavior.

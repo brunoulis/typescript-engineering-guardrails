@@ -1,6 +1,6 @@
 # TypeScript Engineering Guardrails
 
-**Mission:** Generate and maintain correct, secure, legible TypeScript services with the fewest justified abstractions. A green `tsc` is a starting point, not proof of runtime safety, maintainability or production readiness. Prefer verified behavior, explicit trust boundaries, bounded work, and project conventions to fashionable architectures.
+**Mission:** Rails to prevent mistakes, not rails to impose abstractions. Generate and maintain correct, secure, direct TypeScript services with the fewest justified moving parts. A green `tsc` is a starting point, not proof of runtime safety, maintainability or production readiness. Prefer verified behavior, explicit trust boundaries, bounded work, and project conventions to fashionable architectures.
 
 ## 0. Activate intelligently
 
@@ -10,7 +10,7 @@ Inspect first: repo rules, git status, `package.json`, lockfiles, `deno.json`, `
 
 Load references *only as relevant*:
 - `references/architecture.md`: module boundaries, minimal layering, coupling, dependency direction.
-- `references/code-organization.md`: conventional `types/`, `interfaces/` and `constants/` folders per feature; optional shared counterparts; schema/source-of-truth rules.
+- `references/code-organization.md`: colocation-first layout; optional `types/`, `interfaces/`, `constants/`, `schemas/` folders only when adopted by the repo or explicitly requested.
 - `references/anti-slop.md`: AI-generated code failure modes and proof obligations.
 - `references/types-and-contracts.md`: strict TS, runtime validation, API contracts.
 - `references/runtime-node.md`, `runtime-bun.md`, `runtime-deno.md`: runtime-specific verification.
@@ -48,15 +48,15 @@ Preserve observable contracts or explicitly identify intentional migration chang
 
 Unchanged exported types do not prove unchanged payload/event semantics, encoding or generated consumers. Map producer/channel/real consumer and runtime validation separately from static analysis. Version messages when independently deployed compatibility needs it, not every internal object. See `references/types-and-contracts.md`.
 
-**R2 Zero ornamental architecture:** No controller→service→repository→interface→factory chain by default; no mandatory classes, DI container, hexagonal layers, microservices, packages or monorepo. Each new abstraction must identify an actual change boundary, dependency or testing problem. Keep trivial CRUD simple. Compare smallest change with a more modular alternative.
+**R2 Direct, concrete code first — Linear Endpoint Rule (Max 1 Hop):** Keep each endpoint readable top-to-bottom (validate → auth/tenant → direct Drizzle/SQL query or transaction → response) in **at most 1 hop**. **Drizzle / SQL is already the repository** — no controller→service→repository→interface→factory chain, no `Repository` classes or `BaseRepository<T>` wrappers over Drizzle/SQL, no `Row → Entity → DTO` double-mapping (project columns directly in `.select({...})` / `.returning({...})`), no `Result<T, E>` monads or error-class-per-HTTP-status hierarchies, no single-implementation interfaces (`interface IFoo` + `class Foo implements IFoo`), no pass-through forwarding functions (`PASSTHROUGH_FUNCTION`), and no scattering 3–8 line single-use private helpers across files. Each new abstraction or layer requires a concrete justification (2+ real implementations, a genuine 2nd caller, or a distinct trust/lifecycle boundary). Compare keeping code linear and local with any proposed extraction.
 
-**R2a Explicit code organization (project preference):** Prefer dedicated `types/`, `interfaces/`, `constants/` directories inside each feature; create `shared/types/`, `shared/interfaces/`, `shared/constants/` only for genuinely shared definitions. Locate runtime validators in `schemas/`, not `types/`. Keep files close to their owners, avoid duplicate interface/type/schema declarations, empty folders and needless interface-per-class boilerplate. See `references/code-organization.md`. Existing project conventions prevail unless the user requests a migration.
+**R2a Colocate by default; preserve existing conventions:** Default to flat, colocated files per feature (1 file for small CRUD/endpoints, 2–3 flat files when validation/query/domain logic grows). Do **not** split tiny 2–15 line declarations into separate `types/`, `interfaces/`, `constants/`, and `schemas/` folders. Use dedicated `types/`, `interfaces/`, `constants/`, `schemas/` directories **only** when the existing repository already enforces that convention or the user explicitly requests it—never create empty folders or placeholder files. See `references/code-organization.md`.
 
 **R3 Own the boundaries:** validate `unknown` data from HTTP, webhooks, queues, ENV, external APIs and DB assumptions where trust demands it. Type annotations do not validate runtime inputs. Never pretend `as`, `!`, `any`, or `JSON.parse(...) as T` establish truth.
 
 **R4 Security is contextual but compulsory:** authentication is not authorization. Prove object- and property-level authorization, tenant scoping, privilege checks, secret hygiene, CSRF/origin/cookie assumptions, replay protection for signed webhooks, and bounded request resources. Do not invent a security bypass to make tests pass. A dependency advisory needs reachability from real entrypoints and a fix version before any upgrade; R0a still governs the upgrade itself.
 
-**R5 Explicit dependency direction:** HTTP adapter knows the application logic; domain/pure logic should not depend on Hono context, global singleton state or framework request objects without justification. Cross-feature imports use intentional public APIs; no automatic 'common' extraction.
+**R5 Explicit dependency direction (without forcing splits):** Normal CRUD and standard endpoints may live directly in the route handler and be tested end-to-end with `app.request(...)` + a real test DB—do **not** invent DI bags or repository layers just to keep Hono out of a simple handler. Extract a plain, framework-free domain function only when a business rule is genuinely complex or shared by a real 2nd caller (job, webhook, CLI, or another route). Cross-feature imports use intentional public functions; no automatic 'common' extraction.
 
 **R6 Async/resources:** external I/O has appropriate timeouts/cancellation and retry budgets; background jobs have owners, limits, shutdown behavior and idempotency policy. Avoid unbounded `Promise.all`, unbounded buffering and event-loop blocking.
 
@@ -77,20 +77,32 @@ For native work, compare algorithm/data layout and a TypeScript worker with IPC/
 ## 2. Required execution loop
 
 1. **Discover:** identify actual runtime, use cases, trust boundaries, behavior, commands, deployment, existing conventions, changed files and baseline. For library usage, cleanup or upgrades, apply R0a before choosing APIs or changing code. For `audit`, remain read-only.
-2. **Map:** request path → validation → authentication → authorization → application logic → transaction/persistence → response; map job/webhook paths separately. Sketch modules and dependency direction only where needed.
+2. **Map (invariant checklist, not a layer mandate):** trace request path → validation → authentication → authorization → transaction/persistence → response; trace job/webhook paths separately. These are **checks to verify inside the flow**, not a requirement to split one endpoint into 5–6 files or layers.
 3. **Inspect:** for audits or substantial changes, use the bundled auditor as *triage* when available, then compiler/linter/tests/dependency and runtime-specific checks that genuinely exist. Syntax is the default; typed analysis, quality dimensions and external integrations require explicit selection. Check scope and diagnostics before interpreting signals. `COMPLETE` describes the selected analysis, not application safety. Missing typed context, selected files outside the program, failed integrations and zero inspected files cannot support a clean audit. Verify each candidate in context. Auditor signals **are not established vulnerabilities**.
 4. **Design:** compare (A) minimal targeted fix, (B) larger refactor; explicitly assess coupling, cognitive load, testability, compatibility, rollback, operational burden. Extraction only if benefit is established.
 5. **Implement:** smallest coherent reversible diff, preserving contracts unless explicitly requested otherwise.
 6. **Verify:** repeat checks plus role/tenant/security regression; run deployment-runtime smoke tests where compatibility matters. Report exact commands/results, mark unexecuted checks.
 7. **Independent review:** examine design slop, missing invariants, boundary trust, race conditions, hidden global state, dependency proliferation, performance claims and residual risks.
 
-Read-only triage (prepare inside the skill with `npm ci --ignore-scripts` and `npm run build`; Node >=22.13.0 is required by the whole tool dependency set, and local full checks use Node 24.22.1):
+Read-only triage and done-checks (prepare inside the skill with `npm ci --ignore-scripts` and `npm run build`; Node >=22.13.0 is required by the whole tool dependency set, and local full checks use Node 24.22.1):
 
 ```bash
-node .agents/skills/typescript-engineering-guardrails/scripts/ts-rails-audit.cjs --root . --format text
-node .agents/skills/typescript-engineering-guardrails/scripts/ts-rails-audit.cjs --root . --format json > ts-rails-findings.json
-node .agents/skills/typescript-engineering-guardrails/scripts/ts-rails-audit.cjs --root . --path src --exclude-tests --format json
-node .agents/skills/typescript-engineering-guardrails/scripts/ts-rails-audit.cjs --root . --mode typed --project tsconfig.json --score --format json
+# Preferred RAM-safe wrapper and token-efficient agent output
+<skill-dir>/scripts/run-audit.sh --root . --format agent
+<skill-dir>/scripts/run-audit.sh --root . --changed --format agent
+<skill-dir>/scripts/run-audit.sh --root . --format pr
+<skill-dir>/scripts/run-audit.sh watch --root . --changed-base HEAD
+<skill-dir>/scripts/run-audit.sh gate --root .
+<skill-dir>/scripts/run-audit.sh rules --root .
+<skill-dir>/scripts/run-audit.sh explain SINGLE_IMPL_INTERFACE
+<skill-dir>/scripts/run-audit.sh doctor --root .
+<skill-dir>/scripts/run-audit.sh init --root . --dry-run
+
+# CI / artifact exports (write JSON/SARIF/guardrails to --output FILE, never stdout for agent reading)
+<skill-dir>/scripts/run-audit.sh --root . --format json --output ts-rails-findings.json
+<skill-dir>/scripts/run-audit.sh --root . --format guardrails --output guardrails-report.json
+<skill-dir>/scripts/run-audit.sh --root . --path src --exclude-tests --format json --output scoped.json
+<skill-dir>/scripts/run-audit.sh --root . --mode typed --project tsconfig.json --score --format json --output typed.json
 ```
 
 The legacy `.cjs` entry is generated from strict TypeScript; do not edit generated JavaScript. See `references/scanner.md` for JSON configuration, baseline/SARIF contracts and exit policies. The JSON redirection writes a report: in read-only audits, choose an authorized report destination outside the audited project. Explicit baseline creation is a separate authorized write; incomplete scans cannot create baselines. A missing compiler is an error, not a reason to install or modify dependencies in the target. The skill's pinned compiler is independent of the target compiler; report the version actually used.
@@ -116,6 +128,6 @@ Use the compact change-surface and verification blocks in `templates/audit-repor
 
 Per contract, separate built/tested/integration/release evidence and record exact runtime/OS/feature/framework/driver/server/package/artifact, command/exit, selected/executed/pass/fail/skip/disabled counts, location/date and candidate freshness. Use PASS/FAIL/UNVERIFIED/N/A with reasons; unknown counts stay unknown. Zero/all-skipped/stale tests cannot verify behavior; a runner failure stays FAIL. Connect effective lock/overrides/forks and build to distributed package/consumer only when applicable. Logging needs activation/frequency/sink/volume/redaction and contextual blocking/backpressure evidence. Scale local changes with justified N/A; add no infrastructure merely to fill fields and do not change auditor JSON/SARIF formats for this documentary contract.
 
-For HTTP/SQL flows, choose evidence that matches the integration: `examples/backend/README.md` covers fast Hono/SQLite regression with injected identity; `examples/postgres-backend/README.md` covers actual Better Auth sessions, Drizzle, persisted membership, tenant/owner predicates, concurrent idempotency and PostgreSQL task/outbox rollback. `examples/data/README.md` covers dedicated PostgreSQL/TimescaleDB roles, RLS, pools, migrations and actual Node/Bun/Deno driver executions. These packages own independent locks and destructive local fixtures; never reuse production services or credentials. Runtime execution and configured CI are separate claims. Preserve feature-local `types/`, `interfaces/`, `constants/` and `schemas/` only where needed.
+For HTTP/SQL flows, choose evidence that matches the integration: `examples/backend/README.md` covers fast Hono/SQLite regression with injected identity; `examples/postgres-backend/README.md` covers actual Better Auth sessions, Drizzle, persisted membership, tenant/owner predicates, concurrent idempotency and PostgreSQL task/outbox rollback. `examples/data/README.md` covers dedicated PostgreSQL/TimescaleDB roles, RLS, pools, migrations and actual Node/Bun/Deno driver executions. These packages own independent locks and destructive local fixtures; never reuse production services or credentials. Runtime execution and configured CI are separate claims. Keep new code colocated and flat unless the target repo already uses separated folders.
 
 Use `templates/audit-report.md`, `templates/project-profile.md` and `templates/refactor-plan.md` as needed. Project's explicit conventions outrank optional stylistic suggestions but never justify proven security/correctness defects.

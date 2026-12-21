@@ -20,10 +20,35 @@ TypeScript6.0.3 is loaded from this skill's absolute node_modules path. `TS_RAIL
 ## Modes and selected scope
 
 ```sh
-node scripts/ts-rails-audit.cjs --root TARGET --format json
+# Recommended RAM-safe wrapper and token-efficient agent output
+scripts/run-audit.sh --root TARGET --format agent
+scripts/run-audit.sh --root TARGET --changed --format agent
+scripts/run-audit.sh --root TARGET --format pr
+scripts/run-audit.sh watch --root TARGET --changed-base HEAD
+scripts/run-audit.sh gate --root TARGET
+scripts/run-audit.sh rules --root TARGET
+scripts/run-audit.sh explain SINGLE_IMPL_INTERFACE
+scripts/run-audit.sh doctor --root TARGET
+scripts/run-audit.sh init --root TARGET --dry-run
+
+# Direct CLI / CI artifacts
+node scripts/ts-rails-audit.cjs --root TARGET --format json --output report.json
+node scripts/ts-rails-audit.cjs --root TARGET --format guardrails --output guardrails.json
 node scripts/ts-rails-audit.cjs --root TARGET --path src --exclude-tests
 node scripts/ts-rails-audit.cjs --root TARGET --mode typed --project tsconfig.json --score
 ```
+
+## Subcommands, formats and incremental scope
+
+- `gate [--root DIR] [--skip typecheck,test,audit] [--repeat N] [--fail-on P2|P3] [--format text|json|pr] [--output FILE] [--limit N] [--gate-baseline FILE]`: runs `typecheck`, `test` (with `--repeat N` intermittent detection), `source` parsing, `unfinished` (`todo`/`notImplemented`/stubbed `throw new Error("TODO...")`), `audit`, and a syntactic `test-count` ratchet backed by `.ts-guardrails/gate-baseline.json` (enforcing the stricter of working copy and `HEAD`) plus 3-change stall detection (`.ts-guardrails/gate-history.jsonl`).
+- `rules [--root DIR] [--add RULE] [--format text|json] [--output FILE]`: manages `- ` bullets in `ts/RULES.md` with deduplication; `gate` and `--format agent` emit a one-line reminder when rules exist.
+- `explain [RULE] [--format text|json] [--output FILE]`: lists every rule in `RULE_CODES` (31 rules) or prints one rule's full playbook (*why*, *keep when*, *minimal*, *structural*, *verify*, *reference*).
+- `doctor [--root DIR] [--format text|json] [--output FILE]`: checks auditor version, Node (`>=22.13.0`), pinned TypeScript compiler, `npm`/`bun`/`deno`/`git`/`rg`, and target config/baseline/rules readiness. `doctor oracle` preserves the dedicated Oracle Instant Client preflight and exit codes (`0`/`1`/`2`).
+- `init [--root DIR] [--dry-run] [--force]`: generates a validated `version: 1` `.ts-rails.json` tailored to the target repo.
+- `watch [--root DIR] [--changed-base REF] [--path FILE_OR_DIR] [--interval-ms N] [--once] [--max-cycles N] [--limit N] [--verbose] [--fail-on-signals]`: polls Git-changed files (falling back to `--path` outside Git), emits `--format agent` on cycle 1, and prints `+`/`-` deltas afterward.
+- `--changed` / `--changed-base REF`: audits only non-declaration `.ts`/`.tsx`/`.mts`/`.cts` files modified, staged, or untracked relative to `REF` (default `HEAD`, including unborn `HEAD`). Cannot be combined with `--write-baseline`. Under `--format guardrails`, incremental scans always report `INCOMPLETE` with an explicit omission.
+- `--format agent` groups findings as `P2  RULE path:lines -> minimal fix`, hides `P3` leads unless `--verbose` is passed, and caps groups at `--limit` (default `10`). `--format pr` renders a compact GitHub PR Markdown table for both audit and `gate`. `--format guardrails` exports the shared family v1 schema ([contracts/README.md](../contracts/README.md)). `--output FILE` writes formatted output to a non-symlink file whose parent directory exists.
+- `--max-memory-mb MB` and `--low-memory` support the RAM-safe wrapper scripts (`scripts/run-audit.sh`, `scripts/run-audit.ps1`). `--low-memory` keeps syntax mode unless `--mode typed` is explicitly set.
 
 `syntax` is the default, with parser-only analysis and the original eight rules. Import-aware framework leads also run when recognized imports are present; see [framework signals](framework-signals.md). `.ts`, `.tsx`, `.mts`, `.cts` are inspected; declarations are context only. Repeat --path with files/directories within the root, not globs. Missing/outside paths fail. Root deno.json/deno.jsonc are inspected even with --path. Nested Deno workspace configs require explicit runs. Root realpath is canonical; discovered symlinks are skipped and listed; selected ancestors that resolve outside the root fail.
 
