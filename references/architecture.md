@@ -66,7 +66,7 @@ Existing repo conventions prevail during local edits; do not reorganize working 
 1. **No Repository wrappers over Drizzle/SQL:** call `db.select/insert/update/delete/transaction` directly.
 2. **Project columns directly:** use `.select({ id: tasks.id, ... })` / `.returning({ ... })` instead of `Row → Entity → DTO` double-mapping. Never leak DB internals or secrets.
 3. **No single-use helper fragmentation:** don't scatter 3–8 line private helpers across files when inline code reads linearly.
-4. **No `Result<T, E>` monads or error-class-per-status hierarchies** for simple routes—return the status response directly or throw a simple error mapped centrally.
+4. **No `Result<T, E>` monads or error-class-per-status hierarchies** for simple routes—return the status response directly or throw a simple error mapped centrally. This bans introducing one; keep using a small `attempt()` helper the repository already has.
 5. Shared code requires **2+ real consumers** and stable shared semantics—not similar spelling. Avoid `utils`, `helpers`, and mega `types` dumping grounds.
 
 ## Abstraction Budget Gate

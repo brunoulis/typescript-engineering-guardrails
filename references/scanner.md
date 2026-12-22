@@ -105,11 +105,18 @@ All results are P2/P3 HEURISTIC, never automatic P0/P1.
 | RETURN_IN_FINALLY | A return exits cleanup in the current function and can replace an earlier return or thrown value. Nested functions have their own return target. |
 | AWAIT_ASYNC_FOREACH | Typed mode resolves an awaited array or readonly-array `forEach` and a promise-returning callback. The array method discards those promises. |
 | EMPTY_CATCH | No statements, including comment-only catches; deliberate probes/fallbacks can be valid |
-| UNVALIDATED_JSON_CAST | Direct raw JSON assertions including await/conditional/logical forms; syntax cannot distinguish every serializer, typed refines builtin signatures |
+| UNVALIDATED_JSON_CAST | Direct raw JSON assertions including await/conditional/logical forms, and `req.json<T>()` type arguments other than `unknown`; syntax cannot distinguish every serializer, typed refines builtin signatures |
 | AUTH_SECURITY_DISABLED | Literal true at two option names; syntax name alone proves no auth reachability |
 | POTENTIALLY_UNBOUNDED_CONCURRENCY | Promise.all map; typed discharges only statically small finite tuples, not arbitrary bounds |
 | TS_SUPPRESSION | Directive-shaped @ts-ignore/@ts-nocheck at parser comment boundaries; not a full simulation of compiler directive placement |
 | BROAD_DENO_PERMISSIONS | Direct Deno task run/test/serve/bench -A/--allow-all before script/--; root configs only, no shell expansion |
+| HANDLER_ERROR_LADDER | Two or more handlers in one file, each with 2+ `if` branches in a `catch` or 2+ `instanceof` guards. Reported once per file with every line; one shared failure function is the fix, not a finding |
+| HANDLER_MULTIPLE_TRY | Second `try` in one handler; a deliberate best-effort step can be valid |
+| HANDLER_COMPOUND_GUARD | More than four checks over at least two fields, joined with top-level `\|\|`, whose branch returns a response; narrowing a single field is ignored |
+| HANDLER_DB_ERROR_CODE | `.code === "<SQLSTATE>"` or `.errorNum === N` in a file with handlers and a service/repository import; colocated modules with their own SQL are ignored |
+| HANDLER_ERROR_LEAK | `.message`, directly or through a local variable, inside `c.json/text/html/body(..., 5xx)` with a literal status; it does not follow helpers or prove that the text is sensitive |
+
+`HANDLER_*` rules need a function of up to two parameters whose first one is used as a Hono context (`c.req` or `c.json(value)`). Express/Fastify handlers are not recognized. See the [handler shape](hono.md#handler-shape-in-controller-based-repositories).
 
 Deno supports separate --config/-c/--import-map values. Wrappers, compound flags, task indirection, variables and unrecognized options may be missed. Inspect the actual deployment permissions.
 

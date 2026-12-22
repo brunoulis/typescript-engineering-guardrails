@@ -22,6 +22,7 @@ Portable AI agent skill for **implementing, auditing, and refactoring TypeScript
 
 - **Linear endpoints, max 1 hop** — keep request handling readable top-to-bottom (`validate → auth/tenant → direct Drizzle/SQL query → response`) in 1–2 flat files, verified automatically by `trace`. **Drizzle / SQL is already the repository** — no default `Repository` classes, `service.ts` forwarding chains, `Row → Entity → DTO` double-mappers, or 4-subfolder micro-scaffolding.
 - **Anti-over-abstraction checks** — `--score` flags forwarding wrapper classes (`DELEGATING_LAYER`), single-implementation interfaces (`SINGLE_IMPL_INTERFACE`), and exact pass-through functions (`PASSTHROUGH_FUNCTION`).
+- **Readable handler checks** — flags Hono handlers with copied error ladders, several `try` blocks, long `||` guards, database codes in controllers, and internal error messages returned to clients (`HANDLER_*`).
 - **First-class Deno 2.x suite** — Deno-native `gate` (`fmt`, `lint`, `check --frozen`, `test`), permission/task cross-checker (`deno-perms`), `importMap` alias resolution in `trace`, real `deno.lock` resolution in `deps`, 5 Deno AST rules (`DENO_UNPINNED_SPECIFIER`, `DENO_COMMAND_SHELL`, `DENO_SERVE_NO_ERROR_OR_SIGNAL`, `DENO_UNVALIDATED_ENV_ASSERTION`, `DENO_TEST_SANITIZER_DISABLED`), and zero-Node execution (`TS_RAILS_RUNTIME=deno`).
 - **Native MCP server & R0a inspector** — zero-dependency stdio MCP server (`scripts/ts-rails-mcp.cjs`) exposing all 10 tools directly to Claude Code, Cursor, Codex, and Antigravity (on Node or Deno) without shell wrappers, plus `deps` for instant manifest vs lockfile vs installed drift checks, `db-check` for offline SQL migration and Drizzle safety, and `env-check` for `.env.example` drift and secret hygiene.
 - **Evidence before opinion** — grounded in resolved dependency versions (R0a), official declarations, and real HTTP/SQL integration suites; findings distinguish `CONFIRMED` defects from P2/P3 `HEURISTIC` leads.
@@ -267,7 +268,7 @@ npm run build
 | `NON_NULL_ASSERTION` | P3 | Postfix `!` assertion | Logical negation (`!x`) |
 | `EMPTY_CATCH` | P2 | Empty `catch` block (including comment-only) | Catches with handling/rethrow |
 | `RETURN_IN_FINALLY` | P2 | `return` inside `finally` of current function | Returns in nested functions inside `finally` |
-| `UNVALIDATED_JSON_CAST` | P2 | Direct `JSON.parse(...) as T` / `response.json() as T` | `as const`, validated calls, shadowed globals (typed mode) |
+| `UNVALIDATED_JSON_CAST` | P2 | Direct `JSON.parse(...) as T` / `response.json() as T` / `c.req.json<T>()` | `as const`, validated calls, shadowed globals (typed mode) |
 | `AUTH_SECURITY_DISABLED` | P2 | Literal `disableCSRFCheck: true` / `disableOriginCheck: true` | `false`, non-literal values |
 | `POTENTIALLY_UNBOUNDED_CONCURRENCY` | P2 | `Promise.all(items.map(...))` | Fixed arrays, statically bounded small tuples (typed mode) |
 | `AWAIT_ASYNC_FOREACH` | P2 | `await array.forEach(async ...)` (typed mode) | Synchronous callbacks, `for..of` loops |
@@ -279,6 +280,11 @@ npm run build
 | `DUPLICATE_BODY`, `HIGH_COMPLEXITY`, `DEPENDENCY_CYCLE`, `FORBIDDEN_DEPENDENCY` | P3 (`--score`) | Clones, cyclomatic complexity, runtime import cycles, configured boundaries | Type-only edges for cycles; nested functions for complexity |
 | `BETTER_AUTH_SECURITY_DISABLED`, `DRIZZLE_MUTATION_WITHOUT_WHERE`, `DRIZZLE_RAW_REQUEST_SET`, `PG_POOL_TRANSACTION` | P2 | Import-aware framework/DB leads | Unrelated shadowed names; see [framework-signals](references/framework-signals.md) |
 | `SQL_STRING_INTERPOLATION`, `SQL_DYNAMIC_IDENTIFIER` | P2 | Non-constant interpolation in SQL `query`/`execute` calls | Numbered placeholders, string/number literals, same-file `const` |
+| `HANDLER_ERROR_LADDER` | P2 | Error-to-status ladder repeated in 2+ handlers of a file | One ladder, or one shared failure function |
+| `HANDLER_MULTIPLE_TRY` | P2 | 2+ `try` blocks in one handler | One `try` per handler |
+| `HANDLER_COMPOUND_GUARD` | P2 | 5+ checks on 2+ fields joined with `\|\|` returning one response | Up to 4 checks; any number on one field; conditions that do not respond |
+| `HANDLER_DB_ERROR_CODE` | P2 | SQLSTATE or `errorNum` compared in a controller that imports a service/repository | Colocated modules that run their own queries |
+| `HANDLER_ERROR_LEAK` | P2 | `error.message` reaching a 5xx response | 4xx domain messages; messages that are only logged |
 | `DENO_UNPINNED_SPECIFIER`, `DENO_COMMAND_SHELL`, `DENO_UNVALIDATED_ENV_ASSERTION`, `DENO_TEST_SANITIZER_DISABLED`, `DENO_SERVE_NO_ERROR_OR_SIGNAL` | P2 / P3 | Unpinned `npm:`/`jsr:` imports, shell `Deno.Command` with dynamic args, unvalidated `Deno.env.get` / secret fallbacks, disabled `Deno.test` sanitizers, `Deno.serve` without `signal` | Pinned specifiers, direct binary args, checked env vars, non-secret defaults |
 | `KNIP_*`, `EXTERNAL_DEPENDENCY_CYCLE`, `DENO_*` | P2/P3 | Opt-in snapshot integration leads | Never fed into `--score`; see [scanner](references/scanner.md) |
 
@@ -420,6 +426,7 @@ Standalone reference: [examples/hono-feature.ts](examples/hono-feature.ts) illus
 - `SINGLE_IMPL_INTERFACE` and `PASSTHROUGH_FUNCTION` are syntactic across inspected non-test sources; they do not follow cross-package consumers, reflection, or dynamically constructed objects.
 - `--mode typed` does not resolve Deno import maps or JSR (`DENO_SEMANTICS_UNSUPPORTED`); use `--integration deno-*` or native Deno commands.
 - Snapshot integrations (`knip`, `dependency-cruiser`) omit target scripts, configs, assets, and workspaces; verify candidates before removing files or dependencies.
+- `HANDLER_*` leads are syntactic and recognize Hono-style handlers (`c.req`, `c.json(...)`) only; they do not follow error text through helpers or other files.
 - `SQL_*` leads inspect static query text inside `query`/`execute` calls without following imports, wrappers, or connecting to a database.
 - `test-count` is syntactic and does not measure branch coverage or assertion quality.
 

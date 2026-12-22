@@ -58,6 +58,10 @@ export function inspectSource(source: ts.SourceFile, ts: Compiler, emit: Emit, s
     }
     if (ts.isCallExpression(node)) {
       const property = access(node.expression, ts);
+      const target = node.typeArguments?.[0];
+      if (property?.name === 'json' && access(property.object, ts)?.name === 'req' && target && target.kind !== ts.SyntaxKind.UnknownKeyword) {
+        emit('UNVALIDATED_JSON_CAST', 'P2', at(node), 'The type argument of req.json<T>() is a cast, not runtime validation');
+      }
       if (semantic ? semantic.unbounded(node) : property && ts.isIdentifier(property.object) && property.object.text === 'Promise' && property.name === 'all' &&
           node.arguments.some((arg) => {
             arg = unwrap(arg, ts);
