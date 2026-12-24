@@ -81,3 +81,94 @@ export function gitChangedFiles(root: string, baseRef = 'HEAD'): GitChangedResul
   }
   return { files: [...files].sort(), baseRef, isGitRepo: true };
 }
+
+export interface GitChangedPathsResult {
+  files: string[];
+  baseRef: string;
+  isGitRepo: boolean;
+  error?: string;
+}
+
+/**
+ * Lists all files under `root` changed against `baseRef` (staged, unstaged,
+ * renamed, deleted, or untracked non-ignored) as sorted POSIX relative paths.
+ * Used by `gate --write-scope` so edits outside TypeScript sources are caught too.
+ */
+export function gitChangedAllFiles(root: string, baseRef = 'HEAD'): GitChangedPathsResult {
+  const canonicalRoot = fs.realpathSync.native(path.resolve(root));
+  const top = runGit(canonicalRoot, ['rev-parse', '--show-toplevel']);
+  if (top.status !== 0) {
+    return { files: [], baseRef, isGitRepo: false, error: 'Not inside a Git repository' };
+  }
+  const verify = runGit(canonicalRoot, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`]);
+  const rawPaths = new Set<string>();
+  const collectNullSeparated = (output: string): void => {
+    for (const entry of output.split('\0')) {
+      const normalized = entry.replace(/\\/g, '/').replace(/\/$/, '');
+      if (normalized.length > 0) rawPaths.add(normalized);
+    }
+  };
+  if (verify.status === 0) {
+    const diff = runGit(canonicalRoot, ['diff', '--name-only', '--no-renames', '--relative', '-z', baseRef, '--']);
+    if (diff.status !== 0) {
+      return { files: [], baseRef, isGitRepo: true, error: diff.stderr.trim() || `git diff failed against ${baseRef}` };
+    }
+    collectNullSeparated(diff.stdout);
+  } else if (baseRef === 'HEAD') {
+    const cached = runGit(canonicalRoot, ['ls-files', '--cached', '-z', '--', '.']);
+    if (cached.status !== 0) {
+      return { files: [], baseRef, isGitRepo: true, error: cached.stderr.trim() || 'git ls-files --cached failed' };
+    }
+    collectNullSeparated(cached.stdout);
+  } else {
+    return { files: [], baseRef, isGitRepo: true, error: `Unknown Git base revision: ${baseRef}` };
+  }
+  const untracked = runGit(canonicalRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']);
+  if (untracked.status !== 0) {
+    return { files: [], baseRef, isGitRepo: true, error: untracked.stderr.trim() || 'git ls-files failed' };
+  }
+  collectNullSeparated(untracked.stdout);
+
+  const files = new Set<string>();
+  for (const rel of rawPaths) {
+    if (path.isAbsolute(rel) || rel.split('/').some(seg => seg === '..' || seg === '.')) {
+      return { files: [], baseRef, isGitRepo: true, error: `Git path escapes --root: ${rel}` };
+    }
+    files.add(rel);
+  }
+  return { files: [...files].sort(), baseRef, isGitRepo: true };
+}
+
+/**
+ * Matches a POSIX relative path against a glob supporting `*`, `**`, and `?`.
+ */
+export function matchesGlob(pattern: string, targetPath: string): boolean {
+  const pat = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  const target = targetPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  let re = '^';
+  for (let i = 0; i < pat.length; i++) {
+    const ch = pat[i];
+    if (ch === '*') {
+      if (pat[i + 1] === '*') {
+        const atSegmentStart = i === 0 || pat[i - 1] === '/';
+        if (atSegmentStart && pat[i + 2] === '/') {
+          re += '(?:.*/)?';
+          i += 2;
+        } else {
+          re += '.*';
+          i += 1;
+        }
+      } else {
+        re += '[^/]*';
+      }
+    } else if (ch === '?') {
+      re += '[^/]';
+    } else if (ch && '\\.+^$()[]{}|'.includes(ch)) {
+      re += '\\' + ch;
+    } else if (ch) {
+      re += ch;
+    }
+  }
+  re += '$';
+  return new RegExp(re).test(target);
+}

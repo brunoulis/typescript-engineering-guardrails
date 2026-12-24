@@ -6,6 +6,7 @@ import type ts from 'typescript';
 import type { Compiler } from '../types/report.js';
 import { audit } from '../core/audit.js';
 import { getTS, message } from '../core/compiler.js';
+import { gitChangedAllFiles, matchesGlob } from '../core/git-scope.js';
 import { writeOutput } from '../core/output.js';
 import { collect, isTest, relative } from '../core/project-discovery.js';
 import { prGateReport, type GateCheckSummary, type GateSummary } from '../reporters/pr.js';
@@ -13,7 +14,8 @@ import { projectRulesReminder } from './rules.js';
 
 const USAGE =
   'Usage: node scripts/ts-rails-audit.cjs gate [--root DIR] [--skip fmt,lint,typecheck,test,audit] ' +
-  '[--repeat N] [--fail-on P2|P3] [--format text|json|pr] [--output FILE] [--limit N] [--gate-baseline FILE]';
+  '[--repeat N] [--fail-on P2|P3] [--write-scope GLOB] [--base REF] [--no-update-baseline] ' +
+  '[--format text|json|pr] [--output FILE] [--limit N] [--gate-baseline FILE]';
 
 const SKIPPABLE = new Set(['fmt', 'lint', 'typecheck', 'test', 'audit']);
 const DEFAULT_BASELINE_REL = '.ts-guardrails/gate-baseline.json';
@@ -32,6 +34,8 @@ export interface GateResult extends GateSummary {
   tests: number;
   assertions: number;
   checks: GateCheckSummary[];
+  baselineWritten: boolean;
+  notes: string[];
 }
 
 function readJsonFile(file: string): Record<string, unknown> | null {
@@ -190,27 +194,36 @@ function parseHistoryLine(line: string): { fp: string; items: number } | null {
 function recordStall(root: string, fingerprint: string, failingItems: number, passed: boolean): boolean {
   const historyPath = path.join(root, HISTORY_REL);
   if (passed) {
-    if (fs.existsSync(historyPath)) fs.unlinkSync(historyPath);
+    try {
+      if (fs.existsSync(historyPath)) fs.unlinkSync(historyPath);
+    } catch {
+      // non-fatal cleanup on read-only filesystems
+    }
     return false;
   }
   const guardDir = path.dirname(historyPath);
-  fs.mkdirSync(guardDir, { recursive: true });
-  const gitignorePath = path.join(root, HISTORY_GITIGNORE_REL);
-  if (!fs.existsSync(gitignorePath)) {
-    fs.writeFileSync(gitignorePath, 'gate-history.jsonl\n', 'utf8');
-  }
   const entries: { fp: string; items: number }[] = [];
-  if (fs.existsSync(historyPath)) {
-    for (const line of fs.readFileSync(historyPath, 'utf8').split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const entry = parseHistoryLine(line);
-      if (entry) entries.push(entry);
+  try {
+    if (fs.existsSync(historyPath)) {
+      for (const line of fs.readFileSync(historyPath, 'utf8').split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const entry = parseHistoryLine(line);
+        if (entry) entries.push(entry);
+      }
     }
-  }
-  const last = entries[entries.length - 1];
-  if (!last || last.fp !== fingerprint) {
-    entries.push({ fp: fingerprint, items: failingItems });
-    fs.writeFileSync(historyPath, entries.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+    const last = entries[entries.length - 1];
+    if (!last || last.fp !== fingerprint) {
+      entries.push({ fp: fingerprint, items: failingItems });
+      fs.mkdirSync(guardDir, { recursive: true });
+      const gitignorePath = path.join(root, HISTORY_GITIGNORE_REL);
+      if (!fs.existsSync(gitignorePath)) {
+        fs.writeFileSync(gitignorePath, 'gate-history.jsonl\n', 'utf8');
+      }
+      fs.writeFileSync(historyPath, entries.map(e => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+    }
+  } catch {
+    // non-fatal history persistence on read-only CI checkouts
+    return false;
   }
   if (entries.length < STALL_AFTER + 1) return false;
   let bestBefore = Infinity;
@@ -315,11 +328,17 @@ export function runGate(options: {
   repeat?: number;
   failOn?: 'P2' | 'P3';
   baselineFile?: string;
+  noUpdateBaseline?: boolean;
+  writeScope?: string[];
+  base?: string;
 }): GateResult {
   const canonicalRoot = fs.realpathSync.native(path.resolve(options.root));
   const skip = options.skip ?? new Set<string>();
   const repeat = options.repeat ?? 1;
   const failOn = options.failOn ?? 'P2';
+  const noUpdateBaseline = options.noUpdateBaseline === true;
+  const writeScope = (options.writeScope ?? []).flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
+  const baseRef = options.base ?? 'HEAD';
   const baselinePath = options.baselineFile
     ? path.resolve(options.baselineFile)
     : path.join(canonicalRoot, DEFAULT_BASELINE_REL);
@@ -438,28 +457,76 @@ export function runGate(options: {
       fix: 'Restore removed tests/assertions or update gate baseline intentionally',
     });
   } else {
-    checks.push({ name: 'test-count', status: 'pass', detail: `${tests} test(s), ${assertions} assertion(s)${effective ? ` (baseline ${effective.tests}/${effective.assertions})` : ' (baseline initialized)'}` });
+    const baselineTag = effective
+      ? ` (baseline ${effective.tests}/${effective.assertions})`
+      : noUpdateBaseline
+        ? ' (no baseline; --no-update-baseline)'
+        : ' (baseline initialized)';
+    checks.push({ name: 'test-count', status: 'pass', detail: `${tests} test(s), ${assertions} assertion(s)${baselineTag}` });
+  }
+
+  if (writeScope.length > 0) {
+    const changed = gitChangedAllFiles(canonicalRoot, baseRef);
+    if (changed.error) {
+      failingItems += 1;
+      checks.push({
+        name: 'write-scope',
+        status: 'fail',
+        detail: 'changed files could not be listed',
+        locations: [changed.error],
+        fix: 'Run gate inside a Git work tree with a valid --base, or remove --write-scope',
+      });
+    } else {
+      const nonExempt = changed.files.filter(
+        f => !f.startsWith('.ts-guardrails/') && !f.includes('/.ts-guardrails/') && f !== 'ts/RULES.md' && !f.endsWith('/ts/RULES.md'),
+      );
+      const outside = nonExempt.filter(f => !writeScope.some(g => matchesGlob(g, f)));
+      if (outside.length === 0) {
+        checks.push({ name: 'write-scope', status: 'pass', detail: `${nonExempt.length} changed file(s) against ${baseRef}, all within --write-scope` });
+      } else {
+        failingItems += outside.length;
+        checks.push({
+          name: 'write-scope',
+          status: 'fail',
+          detail: `${outside.length} changed file(s) outside the agreed scope`,
+          locations: outside.map(f => `${f}: outside --write-scope`),
+          fix: 'Revert those changes, or ask the user to widen --write-scope',
+        });
+      }
+    }
   }
 
   const passed = checks.every(c => c.status !== 'fail');
+  const notes: string[] = [];
+  let baselineWritten = false;
   if (passed) {
     const next: GateBaseline = {
       version: 1,
       tests: Math.max(tests, effective?.tests ?? 0),
       assertions: Math.max(assertions, effective?.assertions ?? 0),
     };
-    fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
-    fs.writeFileSync(baselinePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+    const changedBaseline = !working || working.tests !== next.tests || working.assertions !== next.assertions;
+    if (changedBaseline) {
+      if (noUpdateBaseline) {
+        notes.push(`baseline: unchanged (--no-update-baseline; ${baselinePath} not written)`);
+      } else {
+        fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
+        fs.writeFileSync(baselinePath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+        baselineWritten = true;
+      }
+    }
   }
   const stalled = recordStall(canonicalRoot, fingerprintSources(prodFiles), failingItems, passed);
   const rulesReminder = projectRulesReminder(canonicalRoot);
-  return { root: canonicalRoot, passed, stalled, failingItems, tests, assertions, checks, rulesReminder };
+  return { root: canonicalRoot, passed, stalled, failingItems, tests, assertions, checks, baselineWritten, notes, rulesReminder };
 }
 
 export function gateMain(args: string[]): number {
   try {
     let root = '.', format = 'text', output: string | undefined, limit = 5, repeat = 1;
     let failOn: 'P2' | 'P3' = 'P2', baselineFile: string | undefined;
+    let noUpdateBaseline = false, base: string | undefined, writeScopeSeen = false;
+    const writeScope: string[] = [];
     const skip = new Set<string>();
     const value = (i: number): string => {
       const result = args[i];
@@ -488,6 +555,15 @@ export function gateMain(args: string[]): number {
           failOn = level;
           break;
         }
+        case '--write-scope':
+          writeScopeSeen = true;
+          for (const part of value(++i).split(',')) {
+            const glob = part.trim();
+            if (glob) writeScope.push(glob);
+          }
+          break;
+        case '--base': base = value(++i); break;
+        case '--no-update-baseline': noUpdateBaseline = true; break;
         case '--format': format = value(++i); break;
         case '--output': output = value(++i); break;
         case '--limit': {
@@ -506,10 +582,20 @@ export function gateMain(args: string[]): number {
       }
     }
     if (!['text', 'json', 'pr'].includes(format)) throw Error('Invalid format: ' + format);
+    if (writeScopeSeen && writeScope.length === 0) throw Error('--write-scope requires at least one non-empty glob');
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
       throw Error('--root is not an existing directory: ' + root);
     }
-    const result = runGate({ root, skip, repeat, failOn, ...(baselineFile ? { baselineFile } : {}) });
+    const result = runGate({
+      root,
+      skip,
+      repeat,
+      failOn,
+      noUpdateBaseline,
+      ...(writeScope.length > 0 ? { writeScope } : {}),
+      ...(base ? { base } : {}),
+      ...(baselineFile ? { baselineFile } : {}),
+    });
     let rendered: string;
     if (format === 'json') {
       rendered = JSON.stringify(result, null, 2);
@@ -526,6 +612,7 @@ export function gateMain(args: string[]): number {
         }
         if (c.status === 'fail' && c.fix) lines.push(`      fix: ${c.fix}`);
       }
+      for (const note of result.notes) lines.push(note);
       if (result.stalled) {
         lines.push(`stalled: ${STALL_AFTER} changes in a row did not reduce failing items (current=${result.failingItems}); stop and show the user what still fails.`);
       }

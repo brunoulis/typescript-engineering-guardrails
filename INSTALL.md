@@ -68,3 +68,7 @@ Refresh your host's skill list or start a new session, then ask:
 > Use `typescript-engineering-guardrails` in audit mode. Check actual runtime/library versions, validation, authorization, async bounds, and unnecessary abstractions. Keep the audit read-only.
 
 If persistent project guidance is wanted, merge the short snippet from [templates/always-on-agent-rule.md](templates/always-on-agent-rule.md) into your existing `AGENTS.md` or `CLAUDE.md`. Do not paste the entire skill into every prompt.
+
+## Optional subagent templates
+
+For hosts that support custom subagents, [templates/subagents/](templates/subagents/README.md) provides three opt-in role definitions (`ts-auditor`, `ts-implementer`, `ts-reviewer`) paired with [references/subagents.md](references/subagents.md). In Claude Code, copy the desired files into `.claude/agents/` (project) or `~/.claude/agents/` (personal); on Antigravity, Codex, or Cursor, paste the role body with the 6-field brief. Installing the skill never writes to `.claude/agents/` automatically.

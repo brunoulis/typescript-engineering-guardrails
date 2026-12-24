@@ -1,6 +1,6 @@
 {
   "name": "typescript-engineering-guardrails",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "license": "MIT",
   "private": true,
   "description": "Strict TypeScript read-only syntax, semantic and architecture audit with backend evidence",

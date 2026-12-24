@@ -97,6 +97,9 @@ const TOOLS = [
         skip: { type: 'array', items: { type: 'string', enum: ['fmt', 'lint', 'typecheck', 'test', 'audit'] }, description: 'Checks to skip.' },
         repeat: { type: 'integer', minimum: 1, description: 'Repeat tests N times for flakiness checks (default: 1).' },
         failOn: { type: 'string', enum: ['P2', 'P3'], description: 'Audit severity threshold (default: "P2").' },
+        writeScope: { type: 'array', items: { type: 'string' }, description: 'Glob(s) of files a change may touch against base.' },
+        base: { type: 'string', description: 'Git revision writeScope compares against (default: "HEAD").' },
+        noUpdateBaseline: { type: 'boolean', description: 'Enforce existing baseline without writing updates (for parallel workers and read-only CI).' },
         limit: { type: 'integer', minimum: 1, description: 'Maximum detail lines per failing check (default: 5).' },
         format: { type: 'string', enum: ['text', 'pr', 'json'], description: 'Output format (default: "text").' },
       },
@@ -303,9 +306,30 @@ function callTool(name: string, rawArgs: unknown): { text: string; isError: bool
       const skip = new Set(asStringArray(args['skip']) ?? []);
       const repeat = asPosInt(args['repeat'], 1);
       const failOn: 'P2' | 'P3' = args['failOn'] === 'P3' ? 'P3' : 'P2';
+      let writeScope: string[] | undefined;
+      if ('writeScope' in args && args['writeScope'] !== undefined) {
+        const rawScope = args['writeScope'];
+        if (!Array.isArray(rawScope) || !rawScope.every(item => typeof item === 'string')) {
+          return { text: 'Invalid writeScope: expected a non-empty array of glob strings', isError: true };
+        }
+        writeScope = rawScope.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
+        if (writeScope.length === 0) {
+          return { text: 'Invalid writeScope: expected at least one non-empty glob', isError: true };
+        }
+      }
+      const base = asString(args['base']);
+      const noUpdateBaseline = args['noUpdateBaseline'] === true;
       const limit = asPosInt(args['limit'], 5);
       const format = asString(args['format'], 'text');
-      const result = runGate({ root, skip, repeat, failOn });
+      const result = runGate({
+        root,
+        skip,
+        repeat,
+        failOn,
+        noUpdateBaseline,
+        ...(writeScope?.length ? { writeScope } : {}),
+        ...(base ? { base } : {}),
+      });
       let text: string;
       if (format === 'json') {
         text = JSON.stringify(result, null, 2);
@@ -318,9 +342,11 @@ function callTool(name: string, rawArgs: unknown): { text: string; isError: bool
           lines.push(`${c.status.toUpperCase().padEnd(4)}  ${c.name.padEnd(11)} ${c.detail}`);
           if (c.status === 'fail' && c.locations) {
             for (const loc of c.locations.slice(0, limit)) lines.push(`      - ${loc}`);
+            if (c.locations.length > limit) lines.push(`      ... +${c.locations.length - limit} more`);
           }
           if (c.status === 'fail' && c.fix) lines.push(`      fix: ${c.fix}`);
         }
+        for (const note of result.notes) lines.push(note);
         if (result.stalled) lines.push(`stalled: 3 changes in a row did not reduce failing items (current=${result.failingItems}); stop and review.`);
         lines.push(`gate: ${result.passed ? 'PASS' : 'FAIL'}`);
         text = lines.join('\n');

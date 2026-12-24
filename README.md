@@ -7,8 +7,8 @@
 *Rails to prevent mistakes, not rails to impose abstractions.*
 
 [![CI](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml/badge.svg)](https://github.com/brunoulis/typescript-engineering-guardrails/actions/workflows/skill-ci.yml)
-![Skill v2.4.0](https://img.shields.io/badge/skill-v2.4.0-3178C6?style=flat-square)
-![Auditor v2.4.0](https://img.shields.io/badge/auditor-v2.4.0-235A97?style=flat-square)
+![Skill v2.5.0](https://img.shields.io/badge/skill-v2.5.0-3178C6?style=flat-square)
+![Auditor v2.5.0](https://img.shields.io/badge/auditor-v2.5.0-235A97?style=flat-square)
 ![Node >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-339933?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
@@ -200,11 +200,12 @@ deno test
 | `unfinished` | Production code calls `todo()`/`notImplemented()` or throws `new Error("TODO/not implemented/unimplemented...")` |
 | `audit` | Audit is `INCOMPLETE` or finds leads at `>= --fail-on` (default `P2`) |
 | `test-count` | Syntactic test or assertion count drops below `.ts-guardrails/gate-baseline.json` (enforcing the stricter of working copy and `HEAD`) |
+| `write-scope` | Only with `--write-scope GLOB`: a file changed against `--base` (default `HEAD`, including untracked files) falls outside the globs (`.ts-guardrails/` and `ts/RULES.md` are exempt) |
 
 <details>
 <summary><strong>Gate baseline mechanics, <code>.ts-rails.json</code> config &amp; syntactic counting caveats</strong></summary>
 
-- `--gate-baseline FILE` overrides the default `.ts-guardrails/gate-baseline.json`. The baseline is created on the first passing gate and raised on later passes; failing gates never lower it.
+- `--gate-baseline FILE` overrides the default `.ts-guardrails/gate-baseline.json`. The baseline is created on the first passing gate and raised on later passes unless `--no-update-baseline` is passed (for parallel worktree workers or read-only CI); failing gates never lower it.
 - The committed `HEAD` version is enforced as well: deleting or editing the working copy cannot bypass a committed baseline.
 - `test-count` counts syntactic `test(...)`, `it(...)`, `Deno.test(...)`, `assert(...)`, `assert.*(...)`, and `expect(...)` calls in test files; dynamically generated tests are not counted.
 - Generate a validated `.ts-rails.json` config with `init --root . --dry-run` (remove `--dry-run` to write).
@@ -416,7 +417,7 @@ Standalone reference: [examples/hono-feature.ts](examples/hono-feature.ts) illus
 | [`contracts/`](contracts/) | Vendored shared family report contract (`guardrails-report.schema.json`) |
 | [`scripts/`](scripts/) | `run-audit.sh`, `run-audit.ps1`, `package-context.cjs`, generated `ts-rails-audit.cjs` |
 | [`tool/`](tool/) | Strict TypeScript auditor sources, reporters, commands, tests, and corpus benchmarks |
-| [`templates/`](templates/) | Always-on rule snippet, audit/refactor/data templates, optional folder convention |
+| [`templates/`](templates/) | Always-on rule snippet, audit/refactor/data templates, optional folder convention, opt-in [subagent templates](templates/subagents/README.md) |
 | [`examples/`](examples/) | Runnable SQLite, PostgreSQL/Better Auth/Drizzle, TimescaleDB data, and Deno worker fixtures |
 | [`INSTALL.md`](INSTALL.md) | Universal installer flags, harness paths, and manual setup |
 

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readConfig } from '../src/core/config.js';
+import { matchesGlob } from '../src/core/git-scope.js';
 
 const cli = path.resolve(__dirname, '../../../scripts/ts-rails-audit.cjs');
 
@@ -128,5 +129,109 @@ test('gate enforces unfinished stubs, test-count ratchet (including HEAD), skip 
     assert.equal(res.status, 1);
     assert.match(res.stdout, /unfinished/);
     if (i === 4) assert.match(res.stdout, /stalled:/);
+  }
+});
+
+test('matchesGlob handles exact paths, *, **, and ?', () => {
+  assert.equal(matchesGlob('src/routes/**', 'src/routes/orders.ts'), true);
+  assert.equal(matchesGlob('src/routes/**', 'src/routes/v1/orders.ts'), true);
+  assert.equal(matchesGlob('src/routes/**', 'src/db/schema.ts'), false);
+  assert.equal(matchesGlob('src/**/*.ts', 'src/app.ts'), true);
+  assert.equal(matchesGlob('src/**/*.ts', 'src/a/b/app.ts'), true);
+  assert.equal(matchesGlob('test/*.test.ts', 'test/orders.test.ts'), true);
+  assert.equal(matchesGlob('test/*.test.ts', 'test/sub/orders.test.ts'), false);
+  assert.equal(matchesGlob('src/?.ts', 'src/a.ts'), true);
+  assert.equal(matchesGlob('src/?.ts', 'src/ab.ts'), false);
+  // Non-segment-bounded **/ must not make the slash optional.
+  assert.equal(matchesGlob('src/auth**/index.ts', 'src/authindex.ts'), false);
+  assert.equal(matchesGlob('src/auth**/index.ts', 'src/auth_v2/index.ts'), true);
+  // Windows separators, leading ./, and regex metacharacters.
+  assert.equal(matchesGlob('.\\src\\a+b(1).ts', 'src/a+b(1).ts'), true);
+  assert.equal(matchesGlob('src/a+b(1).ts', 'src/aab1.ts'), false);
+});
+
+test('gate --no-update-baseline and --write-scope enforce worker isolation', t => {
+  const root = makeTemp(t, 'rails-gate-worker-');
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src/app.ts'), 'export function add(a: number, b: number) { return a + b; }\n');
+  fs.writeFileSync(path.join(root, 'src/app.test.ts'), 'test("adds", () => { assert.equal(1 + 1, 2); });\n');
+
+  // Non-git repo fails --write-scope honestly.
+  const noGit = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', 'src/**']);
+  assert.equal(noGit.status, 1);
+  assert.match(noGit.stdout, /FAIL\s+write-scope/);
+
+  // --no-update-baseline does not create baseline file and does not falsely claim initialization.
+  const noCreate = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--no-update-baseline', '--format', 'json']);
+  assert.equal(noCreate.status, 0, noCreate.stderr + noCreate.stdout);
+  const noCreateDoc = JSON.parse(noCreate.stdout);
+  assert.equal(noCreateDoc.baselineWritten, false);
+  assert.equal(fs.existsSync(path.join(root, '.ts-guardrails/gate-baseline.json')), false);
+  assert.match(noCreateDoc.checks.find((c: { name: string }) => c.name === 'test-count').detail, /no baseline; --no-update-baseline/);
+
+  // PR format includes notes for --no-update-baseline.
+  const prNoCreate = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--no-update-baseline', '--format', 'pr']);
+  assert.equal(prNoCreate.status, 0, prNoCreate.stderr + prNoCreate.stdout);
+  assert.match(prNoCreate.stdout, /#### Notes/);
+  assert.match(prNoCreate.stdout, /--no-update-baseline/);
+
+  // Empty --write-scope fails with usage error rather than silently disabling enforcement.
+  const emptyScope = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', ' , ']);
+  assert.equal(emptyScope.status, 1);
+  assert.match(emptyScope.stderr, /--write-scope requires at least one non-empty glob/);
+
+  // Initialize git: unborn HEAD checks staged + untracked files before first commit.
+  assert.equal(spawnSync('git', ['init'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['config', 'user.name', 'Test User'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['add', 'src/app.ts'], { cwd: root }).status, 0);
+  const unborn = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', 'src/app.ts', '--no-update-baseline']);
+  assert.equal(unborn.status, 1);
+  assert.match(unborn.stdout, /src\/app\.test\.ts: outside --write-scope/);
+
+  // Establish baseline and commit.
+  assert.equal(runCli(['gate', '--root', root, '--skip', 'typecheck,test']).status, 0);
+  const baselinePath = path.join(root, '.ts-guardrails/gate-baseline.json');
+  const before = fs.readFileSync(baselinePath, 'utf8');
+  fs.writeFileSync(path.join(root, 'README.md'), '# outside scope content for rename detection\n');
+  assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['commit', '-m', 'init'], { cwd: root }).status, 0);
+
+  // Edit in-scope + exempt ts/RULES.md + add test with --no-update-baseline => PASS & baseline untouched.
+  fs.writeFileSync(path.join(root, 'src/app.ts'), 'export function add(a: number, b: number) { return a + b + 0; }\n');
+  fs.writeFileSync(path.join(root, 'src/app.test.ts'), 'test("adds", () => { assert.equal(1 + 1, 2); assert.equal(2 + 2, 4); });\n');
+  fs.mkdirSync(path.join(root, 'ts'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'ts/RULES.md'), '- keep endpoints linear\n');
+  const inScope = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', 'src/**', '--no-update-baseline']);
+  assert.equal(inScope.status, 0, inScope.stderr + inScope.stdout);
+  assert.match(inScope.stdout, /PASS\s+write-scope/);
+  assert.match(inScope.stdout, /unchanged \(--no-update-baseline/);
+  assert.equal(fs.readFileSync(baselinePath, 'utf8'), before);
+
+  // Rename from outside scope into scope must STILL fail (--no-renames).
+  assert.equal(spawnSync('git', ['mv', 'README.md', 'src/README.md'], { cwd: root }).status, 0);
+  const renameOut = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', 'src/**', '--no-update-baseline']);
+  assert.equal(renameOut.status, 1, renameOut.stdout);
+  assert.match(renameOut.stdout, /FAIL\s+write-scope/);
+  assert.match(renameOut.stdout, /README\.md: outside --write-scope/);
+  assert.equal(spawnSync('git', ['mv', 'src/README.md', 'README.md'], { cwd: root }).status, 0);
+
+  // Invalid --base fails honestly.
+  const badBase = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--write-scope', 'src/**', '--base', 'no-such-ref', '--no-update-baseline']);
+  assert.equal(badBase.status, 1);
+  assert.match(badBase.stdout, /FAIL\s+write-scope/);
+
+  // Dropping a test still fails even with --no-update-baseline, and read-only .ts-guardrails never crashes recordStall.
+  fs.writeFileSync(path.join(root, 'src/app.test.ts'), 'export const empty = 1;\n');
+  const guardDir = path.join(root, '.ts-guardrails');
+  if (process.platform !== 'win32') fs.chmodSync(guardDir, 0o555);
+  try {
+    const drop = runCli(['gate', '--root', root, '--skip', 'typecheck,test', '--no-update-baseline']);
+    assert.equal(drop.status, 1);
+    assert.match(drop.stdout, /FAIL\s+test-count/);
+    assert.match(drop.stdout, /gate: FAIL/);
+    assert.equal(fs.readFileSync(baselinePath, 'utf8'), before);
+  } finally {
+    if (process.platform !== 'win32') fs.chmodSync(guardDir, 0o755);
   }
 });

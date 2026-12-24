@@ -14,6 +14,7 @@ export interface GateSummary {
   passed: boolean;
   stalled: boolean;
   checks: GateCheckSummary[];
+  notes?: string[];
   rulesReminder?: string | null;
 }
 
@@ -63,6 +64,10 @@ export function prGateReport(gate: GateSummary, opts: { limit?: number } = {}): 
       ? ` (${check.locations.slice(0, limit).join(', ')})`
       : '';
     lines.push(`| \`${check.name}\` | ${check.status.toUpperCase()} | ${cell(check.detail + locNote)} |`);
+  }
+  if (gate.notes?.length) {
+    lines.push('', '#### Notes', '');
+    for (const note of gate.notes) lines.push(`- ${cell(note)}`);
   }
   if (gate.stalled) {
     lines.push('', '> **Stalled:** 3 consecutive changes did not reduce failing items. Stop and review with the user.');
