@@ -11,7 +11,7 @@
     "test": "npm run build && node --test dist/tool/test/*.test.js",
     "check": "tsc --noEmit",
     "verify": "npm run check && npm test && npm --prefix examples/backend run check",
-    "build": "tsc && node dist/tool/build.js",
+    "build": "tsc --skipLibCheck && node dist/tool/build.js",
     "verify:data": "npm run build && node dist/tool/verify-data.js",
     "test:corpus": "npm run build && node --test dist/tool/test/corpus.test.js",
     "benchmark": "npm run build && node dist/tool/bench/run.js"
